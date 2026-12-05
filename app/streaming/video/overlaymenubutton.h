@@ -47,6 +47,7 @@ public:
 
     void setClickCallback(ClickCallback cb) { m_ClickCallback = std::move(cb); }
     void setEventWakeCallback(EventWakeCallback cb);
+    static void paintButton(QPainter& painter, const QRectF& bounds, bool highlighted);
 
     /**
      * Reposition the button relative to the given Qt logical parent rect,
@@ -99,7 +100,6 @@ private:
 
     enum class InputSource { None, Mouse, Touch };
 
-    void drawCrescentMoon(QPainter& p, qreal cx, qreal cy, qreal radius);
     QPoint clampToParent(const QPoint& position) const;
     void beginInteraction(InputSource source, const QPoint& globalPosition);
     void updateInteraction(const QPoint& globalPosition);

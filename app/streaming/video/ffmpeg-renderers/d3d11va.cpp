@@ -9,6 +9,7 @@
 
 #include "streaming/streamutils.h"
 #include "streaming/session.h"
+#include "streaming/streamwindowtabs.h"
 #include "streaming/video/videoenhancement.h"
 
 #include <SDL_syswm.h>
@@ -656,7 +657,9 @@ bool D3D11VARenderer::initialize(PDECODER_PARAMETERS params)
     swapChainDesc.SampleDesc.Count = 1;
     swapChainDesc.SampleDesc.Quality = 0;
     swapChainDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    swapChainDesc.Scaling = DXGI_SCALING_STRETCH;
+    // A video tab can change its client area before DXGI presents the next frame.
+    // Leave any old pixels at their original aspect until the buffers are resized.
+    swapChainDesc.Scaling = streamWindowHasFrame(params->window) ? DXGI_SCALING_NONE : DXGI_SCALING_STRETCH;
     swapChainDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     swapChainDesc.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
     swapChainDesc.Flags = 0;
@@ -739,6 +742,11 @@ bool D3D11VARenderer::initialize(PDECODER_PARAMETERS params)
                                            nullptr,
                                            nullptr,
                                            &swapChain);
+    if ((hr == E_INVALIDARG || hr == DXGI_ERROR_INVALID_CALL) && swapChainDesc.Scaling == DXGI_SCALING_NONE) {
+        swapChainDesc.Scaling = DXGI_SCALING_STRETCH;
+        hr = m_Factory->CreateSwapChainForHwnd(m_RenderDevice.Get(), info.info.win.window, &swapChainDesc,
+                                              nullptr, nullptr, &swapChain);
+    }
 
     if (FAILED(hr)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,

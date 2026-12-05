@@ -423,6 +423,10 @@
         <source>Are you sure you want to quit %1? Any unsaved progress will be lost.</source>
         <translation>你确定要退出 %1 吗？所有未保存的游戏进度都将丢失。</translation>
     </message>
+    <message>
+        <source>Multi-display workspace</source>
+        <translation>多屏工作区</translation>
+    </message>
 </context>
 <context>
     <name>BackgroundSourceDialog</name>
@@ -4440,6 +4444,142 @@
     <message>
         <source>Press Ctrl+Alt+Shift+O to open the overlay menu.</source>
         <translation>按 Ctrl+Alt+Shift+O 打开悬浮菜单。</translation>
+    </message>
+</context>
+<context>
+    <name>DisplayWorkspace</name>
+    <message>
+        <source>Multi-display workspace</source>
+        <translation>多屏工作区</translation>
+    </message>
+    <message>
+        <source>Display %1 (%2)</source>
+        <translation>显示屏 %1（%2）</translation>
+    </message>
+    <message>
+        <source>Virtual display %1</source>
+        <translation>虚拟屏 %1</translation>
+    </message>
+    <message>
+        <source>Could not open the multi-display workspace.</source>
+        <translation>无法打开多屏工作区。</translation>
+    </message>
+    <message>
+        <source>This host does not offer multi-display streaming.</source>
+        <translation>这台主机尚未支持多屏串流。</translation>
+    </message>
+    <message>
+        <source>No active displays were found.</source>
+        <translation>未找到已启用的显示器。</translation>
+    </message>
+    <message>
+        <source>Could not create the virtual display.</source>
+        <translation>无法创建虚拟屏。</translation>
+    </message>
+    <message>
+        <source>Could not remove the virtual display.</source>
+        <translation>无法销毁虚拟屏。</translation>
+    </message>
+    <message>
+        <source>Drag outside the window to detach this display</source>
+        <translation>将标签拖出窗口以拆分显示屏</translation>
+    </message>
+    <message>
+        <source>Remove virtual display</source>
+        <translation>销毁虚拟屏</translation>
+    </message>
+    <message>
+        <source>Add virtual display</source>
+        <translation>添加虚拟屏</translation>
+    </message>
+    <message>
+        <source>This display's stream ended.</source>
+        <translation>这块显示屏的串流已结束。</translation>
+    </message>
+    <message>
+        <source>Connecting…</source>
+        <translation>正在连接…</translation>
+    </message>
+</context>
+<context>
+    <name>VirtualDisplayMenu</name>
+    <message>
+        <source>Virtual displays</source>
+        <translation>虚拟显示器</translation>
+    </message>
+    <message>
+        <source>Virtual display %1</source>
+        <translation>虚拟显示器 %1</translation>
+    </message>
+    <message>
+        <source>+ Create virtual display</source>
+        <translation>+ 新建虚拟显示器</translation>
+    </message>
+    <message>
+        <source>× Remove virtual display %1</source>
+        <translation>× 删除虚拟显示器 %1</translation>
+    </message>
+    <message>
+        <source>Checking virtual displays...</source>
+        <translation>正在检查虚拟显示器…</translation>
+    </message>
+    <message>
+        <source>Updating virtual displays...</source>
+        <translation>正在更新虚拟显示器…</translation>
+    </message>
+    <message>
+        <source>Virtual display management unavailable</source>
+        <translation>虚拟显示器管理不可用</translation>
+    </message>
+    <message>
+        <source>Could not create a virtual display.</source>
+        <translation>无法创建虚拟显示器。</translation>
+    </message>
+    <message>
+        <source>Could not remove the virtual display.</source>
+        <translation>无法删除虚拟显示器。</translation>
+    </message>
+</context>
+<context>
+    <name>StreamVideoFrame</name>
+    <message><source>Opening display…</source><translation>正在打开显示器…</translation></message>
+    <message><source>Streaming menu</source><translation>串流菜单</translation></message>
+    <message><source>Create virtual display</source><translation>创建虚拟屏</translation></message>
+    <message><source>Remove %1</source><translation>删除%1</translation></message>
+</context>
+<context>
+    <name>StreamWindowTabs</name>
+    <message>
+        <source>Display %1 (%2)</source>
+        <translation>显示屏 %1（%2）</translation>
+    </message>
+    <message>
+        <source>Automatic display %1</source>
+        <translation>自动虚拟屏 %1</translation>
+    </message>
+    <message>
+        <source>Could not open the display in a new window.</source>
+        <translation>无法在新窗口播放该屏幕。</translation>
+    </message>
+    <message>
+        <source>Could not switch to the selected display.</source>
+        <translation>无法切换到所选屏幕。</translation>
+    </message>
+    <message>
+        <source>Another active display is required before this virtual display can be removed.</source>
+        <translation>需要另一块可用屏幕才能删除这块虚拟屏。</translation>
+    </message>
+    <message>
+        <source>The backup display could not be opened. The virtual display was kept.</source>
+        <translation>无法切到备用屏，已保留这块虚拟屏。</translation>
+    </message>
+    <message>
+        <source>The display is still being used by another stream.</source>
+        <translation>另一条串流正在使用这块屏幕。</translation>
+    </message>
+    <message>
+        <source>Could not create a virtual display.</source>
+        <translation>无法创建虚拟屏。</translation>
     </message>
 </context>
 </TS>

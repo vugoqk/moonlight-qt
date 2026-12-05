@@ -141,17 +141,25 @@ class SdlInputHandler
 {
 public:
     explicit SdlInputHandler(StreamingPreferences& prefs, int streamWidth, int streamHeight,
-                             bool enablePhysicalDualSenseHaptics);
+                             bool enablePhysicalDualSenseHaptics,
+                             std::optional<StreamingPreferences::MouseSelection> initialMouseSelection = {});
 
     ~SdlInputHandler();
 
     void setWindow(SDL_Window* window, bool videoStretched);
+    void setStreamSize(int width, int height)
+    {
+        m_StreamWidth = width;
+        m_StreamHeight = height;
+        refreshCapturedCursor();
+    }
 
 #ifdef HAS_QT_SDL_WAYLAND_BRIDGE
     void setWaylandWindowCoordinateMetrics(WaylandWindowMetrics::CoordinateMetrics metrics);
 #endif
 
     void handleKeyEvent(SDL_KeyboardEvent* event);
+    bool handleSpecialKeyCombo(SDL_Keycode key, SDL_Scancode scan, bool trigger = true);
 
     void handleMouseButtonEvent(SDL_MouseButtonEvent* event);
 
@@ -229,6 +237,7 @@ public:
     void notifyFocusGained();
 
     bool isCaptureActive();
+    bool isRelativeMouseCaptured() const;
 
     bool isSystemKeyCaptureActive();
 
@@ -238,6 +247,7 @@ public:
 
     void updatePointerRegionLock();
 
+    void refreshCapturedCursor();
     void updateRemoteCursor(const RemoteCursorUpdate& update);
 
     // 显示器变化后按新的 backing 比例重建远端光标（只有 macOS 需要）
@@ -248,6 +258,8 @@ public:
     int getLocalCursorMode() const;
 
     StreamingPreferences::MouseMode getMouseMode() const { return m_MouseMode; }
+    StreamingPreferences::MouseSelection mouseSelection() const { return {m_MouseMode, m_LastAbsoluteMouseMode}; }
+    void applyGroupMouseSelection(StreamingPreferences::MouseSelection selection, bool focused);
 
     static
     QString getUnmappedGamepads();
@@ -269,7 +281,7 @@ public:
     };
 
     // 公开 performSpecialKeyCombo 以便从悬浮菜单调用
-    void performSpecialKeyCombo(KeyCombo combo);
+    void performSpecialKeyCombo(KeyCombo combo, bool recaptureMouse = true);
 
     // The Sunshine shortcut needs actual modifier key events, not only the
     // modifier bitmask. Only the overlay invokes this synthetic chord.
@@ -362,7 +374,10 @@ private:
 
     int getCapturedCursorVisibilityState() const;
 
-    void applyCapturedCursorState();
+    void applyCapturedCursorState(bool mouseInVideoRegion);
+#ifdef Q_OS_WIN32
+    void releaseEmbeddedMouseButtons();
+#endif
 
     void resetRemoteCursor();
 
@@ -467,6 +482,9 @@ private:
     QSet<uint32_t> m_KeysDown;
     QSet<uint32_t> m_ForwardedKeys;
     bool m_FakeMouseCaptureActive;
+#ifdef Q_OS_WIN32
+    Uint32 m_EmbeddedMouseButtonsDown = 0;
+#endif
     bool m_KeyboardCaptureActive;
     QString m_OldIgnoreDevices;
     QString m_OldIgnoreDevicesExcept;

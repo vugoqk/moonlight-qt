@@ -517,53 +517,41 @@ void OverlayMenuButton::cancelInteraction()
     }
 }
 
-void OverlayMenuButton::drawCrescentMoon(QPainter& p, qreal cx, qreal cy, qreal radius)
+void OverlayMenuButton::paintButton(QPainter& p, const QRectF& bounds, bool highlighted)
 {
-    // Crescent moon: full circle minus an offset circle
-    QPainterPath moonPath;
-    moonPath.addEllipse(QPointF(cx, cy), radius, radius);
+    p.setRenderHint(QPainter::Antialiasing);
 
+    const QPointF center = bounds.center();
+    const qreal bgRadius = qMin(bounds.width(), bounds.height()) / 2.0 - 1.0;
+
+    // Circular dark background
+    QPainterPath bgCircle;
+    bgCircle.addEllipse(center, bgRadius, bgRadius);
+
+    const QColor bgColor = highlighted ? QColor(35, 40, 75, 230) : QColor(20, 24, 50, 200);
+    p.fillPath(bgCircle, bgColor);
+
+    // Subtle border
+    const QColor borderColor = highlighted ? QColor(120, 150, 230, 150) : QColor(70, 85, 150, 80);
+    p.setPen(QPen(borderColor, 1.0));
+    p.drawPath(bgCircle);
+
+    const qreal radius = bgRadius * 0.55;
+    QPainterPath moon;
+    moon.addEllipse(center, radius, radius);
     QPainterPath cutout;
-    cutout.addEllipse(QPointF(cx + radius * 0.5, cy - radius * 0.25), radius * 0.78, radius * 0.82);
-
-    QPainterPath crescent = moonPath.subtracted(cutout);
-
-    // Soft golden glow
-    QColor moonColor = m_Hovered ? QColor(255, 235, 140) : QColor(230, 215, 150);
-    p.fillPath(crescent, moonColor);
+    cutout.addEllipse(center + QPointF(radius * 0.5, -radius * 0.25), radius * 0.78, radius * 0.82);
+    const QColor moonColor = highlighted ? QColor(255, 235, 140) : QColor(230, 215, 150);
+    p.fillPath(moon.subtracted(cutout), moonColor);
 }
 
 void OverlayMenuButton::paintOverlay(QPainter& p)
 {
-    p.setRenderHint(QPainter::Antialiasing);
-
-    int w = width();
-    int h = height();
-
-    // Clear to transparent
+    const QRectF bounds(0, 0, width(), height());
     p.setCompositionMode(QPainter::CompositionMode_Source);
-    p.fillRect(0, 0, w, h, Qt::transparent);
+    p.fillRect(bounds, Qt::transparent);
     p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-
-    qreal cx = w / 2.0;
-    qreal cy = h / 2.0;
-    qreal bgRadius = qMin(w, h) / 2.0 - 1.0;
-
-    // Circular dark background
-    QPainterPath bgCircle;
-    bgCircle.addEllipse(QPointF(cx, cy), bgRadius, bgRadius);
-
-    QColor bgColor = m_Hovered ? QColor(35, 40, 75, 230) : QColor(20, 24, 50, 200);
-    p.fillPath(bgCircle, bgColor);
-
-    // Subtle border
-    QColor borderColor = m_Hovered ? QColor(120, 150, 230, 150) : QColor(70, 85, 150, 80);
-    p.setPen(QPen(borderColor, 1.0));
-    p.drawPath(bgCircle);
-
-    // Draw crescent moon centered in the background
-    qreal moonR = bgRadius * 0.55;
-    drawCrescentMoon(p, cx, cy, moonR);
+    paintButton(p, bounds, m_Hovered);
 }
 
 void OverlayMenuButton::mousePressEvent(QMouseEvent* event)

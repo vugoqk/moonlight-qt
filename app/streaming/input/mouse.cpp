@@ -6,6 +6,11 @@
 
 #include <QGuiApplication>
 
+#ifdef Q_OS_WIN32
+#include "streaming/input/winrelativemouse.h"
+#include "streaming/streamwindowtabs.h"
+#endif
+
 namespace {
 
 bool isSyntheticPointerMouseEvent(Uint32 deviceId)
@@ -110,11 +115,27 @@ void SdlInputHandler::handleMouseButtonEvent(SDL_MouseButtonEvent* event)
             button = BUTTON_RIGHT;
     }
 
-    LiSendMouseButtonEvent(event->state == SDL_PRESSED ?
-                               BUTTON_ACTION_PRESS :
-                               BUTTON_ACTION_RELEASE,
-                           button);
+    const bool pressed = event->state == SDL_PRESSED;
+    LiSendMouseButtonEvent(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE, button);
+#ifdef Q_OS_WIN32
+    if (!isAbsoluteMouseMode() && streamWindowRelativeMouseCaptureActive(m_Window)) {
+        if (pressed) m_EmbeddedMouseButtonsDown |= SDL_BUTTON(button);
+        else m_EmbeddedMouseButtonsDown &= ~SDL_BUTTON(button);
+    }
+#endif
 }
+
+#ifdef Q_OS_WIN32
+void SdlInputHandler::releaseEmbeddedMouseButtons()
+{
+    for (int button = BUTTON_LEFT; m_EmbeddedMouseButtonsDown != 0 && button <= BUTTON_X2; ++button) {
+        if (m_EmbeddedMouseButtonsDown & SDL_BUTTON(button)) {
+            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, button);
+        }
+    }
+    m_EmbeddedMouseButtonsDown = 0;
+}
+#endif
 
 void SdlInputHandler::handleMouseMotionEvent(SDL_MouseMotionEvent* event)
 {
@@ -134,6 +155,13 @@ void SdlInputHandler::handleMouseMotionEvent(SDL_MouseMotionEvent* event)
     }
 #endif
 
+#ifdef Q_OS_WIN32
+    const bool embeddedCapture = !isAbsoluteMouseMode() && streamWindowRelativeMouseCaptureActive(m_Window);
+    if ((event->which == WinRelativeMouseCapture::DeviceId) != embeddedCapture) {
+        return;
+    }
+#endif
+
     // Batch all pending mouse motion events to save CPU time
     Sint32 x = event->x, y = event->y, xrel = event->xrel, yrel = event->yrel;
     SDL_Event nextEvent;
@@ -143,6 +171,11 @@ void SdlInputHandler::handleMouseMotionEvent(SDL_MouseMotionEvent* event)
         if (isSyntheticPointerMouseEvent(event->which)) {
             continue;
         }
+#ifdef Q_OS_WIN32
+        if ((event->which == WinRelativeMouseCapture::DeviceId) != embeddedCapture) {
+            continue;
+        }
+#endif
 #ifdef HAVE_WINDOWS_RAW_TOUCHPAD
         if (shouldSuppressWindowsTouchpadMouseEvent(event->which)) {
             continue;
@@ -184,19 +217,14 @@ void SdlInputHandler::handleMouseMotionEvent(SDL_MouseMotionEvent* event)
             LiSendMousePositionEvent((short)x, (short)y, region.w, region.h);
         }
 
-        // Adjust the cursor visibility if applicable
-        if (mouseInVideoRegion ^ m_MouseWasInVideoRegion) {
-            SDL_ShowCursor((mouseInVideoRegion &&
-                            getCapturedCursorVisibilityState() == SDL_DISABLE) ?
-                               SDL_DISABLE : SDL_ENABLE);
-            if (!mouseInVideoRegion && buttonState != 0) {
-                // If we still have a button pressed on leave, wait for that to come up
-                // before we stop sending mouse position events.
-                m_PendingMouseButtonsAllUpOnVideoRegionLeave = true;
-            }
+        if (!mouseInVideoRegion && m_MouseWasInVideoRegion && buttonState != 0) {
+            // If we still have a button pressed on leave, wait for that to come up
+            // before we stop sending mouse position events.
+            m_PendingMouseButtonsAllUpOnVideoRegionLeave = true;
         }
 
         m_MouseWasInVideoRegion = mouseInVideoRegion;
+        applyCapturedCursorState(mouseInVideoRegion);
     } else {
         LiSendMouseMoveEvent(xrel, yrel);
     }
@@ -305,14 +333,14 @@ void SdlInputHandler::handleMouseWheelEvent(SDL_MouseWheelEvent* event)
 
 bool SdlInputHandler::isMouseInVideoRegion(int mouseX, int mouseY, const SDL_Rect& region)
 {
-    return (mouseX >= region.x && mouseX <= region.x + region.w) &&
-           (mouseY >= region.y && mouseY <= region.y + region.h);
+    const SDL_Point point {mouseX, mouseY};
+    return SDL_PointInRect(&point, &region) == SDL_TRUE;
 }
 
 void SdlInputHandler::updatePointerRegionLock()
 {
     // Pointer region lock is irrelevant in relative mouse mode
-    if (SDL_GetRelativeMouseMode()) {
+    if (isRelativeMouseCaptured()) {
         return;
     }
 

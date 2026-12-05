@@ -119,6 +119,14 @@ ApplicationWindow {
         SdlGamepadKeyNavigation.enable()
     }
 
+    function showAfterStreaming() {
+        revealFallbackTimer.stop()
+        revealAfterFirstFrame = false
+        window.opacity = 1
+        window.visible = true
+        window.update()
+    }
+
     function startConfigurationChecks() {
         if (configurationChecksStarted) {
             return
@@ -1021,7 +1029,7 @@ ApplicationWindow {
         standardButtons: Dialog.Ok | Dialog.Cancel
         text: Brand.text(qsTr("This version of Moonlight isn't optimized for your PC. Please download the '%1' version of Moonlight for the best streaming performance.")).arg(SystemProperties.friendlyNativeArchName)
         onAccepted: {
-            Qt.openUrlExternally("https://github.com/moonlight-stream/moonlight-qt/releases");
+            Qt.openUrlExternally("https://github.com/vugoqk/moonlight-qt/releases");
         }
     }
 

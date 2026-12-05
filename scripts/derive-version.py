@@ -73,11 +73,13 @@ def derive(source_root: Path) -> dict[str, str]:
         display = normalize_explicit_version(ci_version)
         base = ".".join(str(part) for part in split_numeric_base(display))
         major, minor, patch = split_numeric_base(base)
+        revision_match = re.match(r"^\d+\.\d+\.\d+\.(\d+)(?:$|[-+])", display)
+        revision = clamp_u16(int(revision_match[1])) if revision_match else 0
         return {
             "base": base,
             "display": display,
             "artifact": display.replace("+", "-"),
-            "numeric": f"{major}.{minor}.{patch}.0",
+            "numeric": f"{major}.{minor}.{patch}.{revision}",
             "describe": ci_version,
             "commit": run_git(source_root, "rev-parse", "--short=8", "HEAD") or "unknown",
         }

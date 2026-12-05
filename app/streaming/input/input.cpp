@@ -21,6 +21,7 @@
 #include <SDL_syswm.h>
 
 #ifdef Q_OS_WIN32
+#include "streaming/streamwindowtabs.h"
 #include <Windows.h>
 #include <Imm.h>
 #pragma comment(lib, "imm32.lib")
@@ -89,7 +90,8 @@ bool toSdlSystemCursor(NativeCursorShape shape, SDL_SystemCursor& systemCursor)
 } // namespace
 
 SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, int streamHeight,
-                                 bool enablePhysicalDualSenseHaptics)
+                                 bool enablePhysicalDualSenseHaptics,
+                                 std::optional<StreamingPreferences::MouseSelection> initialMouseSelection)
     : m_MultiController(prefs.multiController), m_GamepadMouse(prefs.gamepadMouse),
       m_EnableDualSenseHaptics(enablePhysicalDualSenseHaptics),
       m_SwapMouseButtons(prefs.swapMouseButtons), m_SwapWinAltKeys(prefs.swapWinAltKeys),
@@ -100,11 +102,13 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
       m_PendingMouseButtonsAllUpOnVideoRegionLeave(false), m_PointerRegionLockActive(false),
       m_PointerRegionLockToggledByUser(false), m_PointerRegionLockMode(prefs.pointerRegionLockMode),
       m_FakeMouseCaptureActive(false), m_KeyboardCaptureActive(false),
-      m_CaptureSystemKeysMode(prefs.captureSysKeysMode), m_MouseMode(prefs.mouseMode),
-      m_LastAbsoluteMouseMode(prefs.mouseMode == StreamingPreferences::MM_ABSOLUTE_VIDEO
-                                  ? StreamingPreferences::MM_ABSOLUTE_VIDEO
-                                  : StreamingPreferences::MM_ABSOLUTE_LOCAL),
-      m_LocalCursorMode(prefs.mouseMode == StreamingPreferences::MM_ABSOLUTE_LOCAL
+      m_CaptureSystemKeysMode(prefs.captureSysKeysMode),
+      m_MouseMode(initialMouseSelection ? initialMouseSelection->mode : prefs.mouseMode),
+      m_LastAbsoluteMouseMode(initialMouseSelection ? initialMouseSelection->lastAbsoluteMode :
+                              (m_MouseMode == StreamingPreferences::MM_ABSOLUTE_VIDEO
+                                   ? StreamingPreferences::MM_ABSOLUTE_VIDEO
+                                   : StreamingPreferences::MM_ABSOLUTE_LOCAL)),
+      m_LocalCursorMode(m_MouseMode == StreamingPreferences::MM_ABSOLUTE_LOCAL
                             ? LI_CURSOR_MODE_LOCAL
                             : LI_CURSOR_MODE_VIDEO),
       m_RemoteCursorVisible(true), m_RemoteCursor(nullptr),
@@ -480,13 +484,37 @@ int SdlInputHandler::getCapturedCursorVisibilityState() const
                : SDL_DISABLE;
 }
 
-void SdlInputHandler::applyCapturedCursorState()
+void SdlInputHandler::refreshCapturedCursor()
 {
-    if (getLocalCursorMode() == LI_CURSOR_MODE_LOCAL &&
-        m_RemoteCursor != nullptr) {
-        SDL_SetCursor(m_RemoteCursor);
+    if (!isCaptureActive() || isRelativeMouseCaptured()) {
+        return;
     }
-    SDL_ShowCursor(getCapturedCursorVisibilityState());
+
+    bool mouseInVideoRegion = false;
+    if (isAbsoluteMouseMode() && m_Window != nullptr && SDL_GetMouseFocus() == m_Window) {
+        int x, y;
+        SDL_GetMouseState(&x, &y);
+        mouseInVideoRegion = isMouseInVideoRegion(x, y, getVideoRegion());
+    }
+    applyCapturedCursorState(mouseInVideoRegion);
+}
+
+void SdlInputHandler::applyCapturedCursorState(bool mouseInVideoRegion)
+{
+    // Letterbox bars belong to the client. Host cursor updates may still arrive
+    // after the pointer leaves the video, including a delayed visibility change.
+    const bool outsideVideo = isAbsoluteMouseMode() && !mouseInVideoRegion;
+    SDL_Cursor* cursor = !outsideVideo && getLocalCursorMode() == LI_CURSOR_MODE_LOCAL && m_RemoteCursor
+                             ? m_RemoteCursor
+                             : SDL_GetDefaultCursor();
+    if (SDL_GetCursor() != cursor) {
+        SDL_SetCursor(cursor);
+    }
+
+    const int visibility = outsideVideo ? SDL_ENABLE : getCapturedCursorVisibilityState();
+    if (SDL_ShowCursor(SDL_QUERY) != visibility) {
+        SDL_ShowCursor(visibility);
+    }
 }
 
 Uint32 SdlInputHandler::remoteCursorHideTimerCallback(Uint32 interval, void*)
@@ -542,10 +570,7 @@ void SdlInputHandler::flushPendingRemoteCursorHide()
 
     m_RemoteCursorHideTimer = 0;
     m_RemoteCursorVisible = false;
-
-    if (isCaptureActive()) {
-        applyCapturedCursorState();
-    }
+    refreshCapturedCursor();
 }
 
 void SdlInputHandler::resetRemoteCursor()
@@ -637,6 +662,24 @@ bool SdlInputHandler::tryUseNativeRemoteCursor(const RemoteCursorUpdate& update)
     m_HasLastCursorShape = false;
     m_RemoteCursorScale = getRemoteCursorScale();
     return true;
+}
+
+void SdlInputHandler::applyGroupMouseSelection(StreamingPreferences::MouseSelection selection, bool focused)
+{
+    m_LastAbsoluteMouseMode = selection.lastAbsoluteMode;
+    if (selection.mode == m_MouseMode) {
+        return;
+    }
+
+    const bool wasCaptured = isCaptureActive();
+    if (wasCaptured) {
+        setCaptureActive(false);
+    }
+    m_MouseMode = selection.mode;
+    synchronizeLocalCursorMode();
+    if (wasCaptured && focused) {
+        setCaptureActive(true);
+    }
 }
 
 int SdlInputHandler::synchronizeLocalCursorMode()
@@ -804,9 +847,7 @@ void SdlInputHandler::updateRemoteCursor(const RemoteCursorUpdate& update)
         }
     }
 
-    if (isCaptureActive()) {
-        applyCapturedCursorState();
-    }
+    refreshCapturedCursor();
 }
 
 void SdlInputHandler::notifyFocusLost()
@@ -823,6 +864,10 @@ void SdlInputHandler::notifyFocusLost()
 
 #ifdef HAVE_WINDOWS_PEN_INPUT
     cancelWindowsPenInput(true);
+#endif
+
+#ifdef Q_OS_WIN32
+    releaseEmbeddedMouseButtons();
 #endif
 
     // Release mouse cursor when another window is activated (e.g. by using ALT+TAB).
@@ -849,14 +894,19 @@ void SdlInputHandler::notifyFocusGained()
 #endif
 }
 
+bool SdlInputHandler::isRelativeMouseCaptured() const
+{
+    if (SDL_GetRelativeMouseMode()) return true;
+#ifdef Q_OS_WIN32
+    return !isAbsoluteMouseMode() && streamWindowRelativeMouseCaptureActive(m_Window);
+#else
+    return false;
+#endif
+}
+
 bool SdlInputHandler::isCaptureActive()
 {
-    if (SDL_GetRelativeMouseMode()) {
-        return true;
-    }
-
-    // Some platforms don't support SDL_SetRelativeMouseMode
-    return m_FakeMouseCaptureActive;
+    return isRelativeMouseCaptured() || m_FakeMouseCaptureActive;
 }
 
 void SdlInputHandler::updateKeyboardGrabState()
@@ -909,12 +959,20 @@ bool SdlInputHandler::isSystemKeyCaptureActive()
 void SdlInputHandler::setCaptureActive(bool active)
 {
     if (active) {
-        // If we're in relative mode, try to activate SDL's relative mouse mode
-        if (isAbsoluteMouseMode() || SDL_SetRelativeMouseMode(SDL_TRUE) < 0) {
-            m_FakeMouseCaptureActive = true;
-            // Relative mouse mode didn't work or was disabled, so apply the
-            // cursor shape and visibility directly.
-            applyCapturedCursorState();
+#ifdef Q_OS_WIN32
+        if (!isAbsoluteMouseMode() && streamWindowHasFrame(m_Window)) {
+            // SDL keys relative mode to its own top-level HWND. Our Windows
+            // video target is a child of the Qt frame, so use Win32 capture.
+            if (SDL_GetRelativeMouseMode()) {
+                SDL_SetRelativeMouseMode(SDL_FALSE);
+            }
+            m_FakeMouseCaptureActive = false;
+            setStreamWindowRelativeMouseCapture(m_Window, true);
+        }
+        else
+#endif
+        {
+            m_FakeMouseCaptureActive = isAbsoluteMouseMode() || SDL_SetRelativeMouseMode(SDL_TRUE) < 0;
         }
 
         // Synchronize the client and host cursor when activating absolute capture
@@ -942,6 +1000,7 @@ void SdlInputHandler::setCaptureActive(bool active)
                 handleMouseMotionEvent(&motionEvent);
             }
         }
+        refreshCapturedCursor();
     }
     else {
         // A capture transition can happen without a window focus event (for
@@ -957,14 +1016,15 @@ void SdlInputHandler::setCaptureActive(bool active)
             SDL_SetCursor(SDL_GetDefaultCursor());
         }
 
-        if (m_FakeMouseCaptureActive) {
-            // Display the cursor again
-            SDL_ShowCursor(SDL_ENABLE);
-            m_FakeMouseCaptureActive = false;
-        }
-        else {
+#ifdef Q_OS_WIN32
+        setStreamWindowRelativeMouseCapture(m_Window, false);
+        releaseEmbeddedMouseButtons();
+#endif
+        if (SDL_GetRelativeMouseMode()) {
             SDL_SetRelativeMouseMode(SDL_FALSE);
         }
+        m_FakeMouseCaptureActive = false;
+        SDL_ShowCursor(SDL_ENABLE);
     }
 
     // Update mouse pointer region constraints

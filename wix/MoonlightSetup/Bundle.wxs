@@ -11,12 +11,12 @@
 
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
-  <Bundle Name="Moonlight V+ for PC Game Streaming Client"
+  <Bundle Name="Moonlight V+ for PC Multi-Display"
           Version="!(bind.PackageVersion.Moonlight_x64)"
           Manufacturer="Moonlight V+ Project"
           UpgradeCode="466fa35d-4be4-40ef-9ce5-afadc3b63bc5"
           HelpUrl="https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide"
-          UpdateUrl="https://github.com/qiin2333/moonlight-qt/releases"
+          UpdateUrl="https://github.com/vugoqk/moonlight-qt/releases"
           DisableModify="yes"
           IconSourceFile="..\..\app\moonlight.ico">
 

@@ -258,6 +258,12 @@ public:
     };
     Q_ENUM(MouseMode)
 
+    struct MouseSelection
+    {
+        MouseMode mode;
+        MouseMode lastAbsoluteMode;
+    };
+
     enum PointerRegionLockMode
     {
         PRL_AUTO = 0,

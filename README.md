@@ -1,6 +1,20 @@
-# Moonlight V+ for PC
+# Moonlight V+ for PC 多屏版
 
 [English](README.en.md)
+
+基于 qiin2333 的 Moonlight V+ for PC。连接配套 Sunshine 后，像平常一样启动桌面或应用，当前启用的显示器会出现在视频窗口标题栏。
+
+- 点击标签切换画面，拖出标签可把正在串流的屏幕移到独立窗口，拖回可合并。
+- 使用配套驱动时，通过 `+` 新建虚拟屏。支持移除的虚拟屏带有 `×`。
+- 自动重连会刷新显示器会话。串流结束后会恢复主窗口的电脑或应用列表。
+
+首轮预览提供 Windows x64 安装版和便携版。版本说明会列出兼容的主机和驱动。应用内检查更新使用本 fork 的 Releases。覆盖升级时选择原安装目录，安装器会保留配对设置。
+
+[多屏版 Releases](https://github.com/vugoqk/moonlight-qt/releases) · [多屏版 Issues](https://github.com/vugoqk/moonlight-qt/issues) · [配套主机](https://github.com/vugoqk/foundation-sunshine) · [配套驱动](https://github.com/vugoqk/zako-vdd)
+
+本分支继承 [Moonlight V+ for PC](https://github.com/qiin2333/moonlight-qt) 的开发工作，采用 [GPL-3.0 许可证](LICENSE)。
+
+## 上游项目资料
 
 [![Build](https://img.shields.io/github/actions/workflow/status/qiin2333/moonlight-qt/build.yml?branch=master)](https://github.com/qiin2333/moonlight-qt/actions/workflows/build.yml?query=branch%3Amaster)
 [![Downloads](https://img.shields.io/github/downloads/qiin2333/moonlight-qt/total)](https://github.com/qiin2333/moonlight-qt/releases)

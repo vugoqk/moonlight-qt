@@ -4,6 +4,9 @@
 #include "SDL_compat.h"
 #include "keyboardstate.h"
 #include "mousemodestatus.h"
+#ifdef Q_OS_WIN32
+#include "streaming/streamwindowtabs.h"
+#endif
 
 #define VK_0 0x30
 #define VK_A 0x41
@@ -15,7 +18,7 @@
 #define VK_NUMPAD0 0x60
 #endif
 
-void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
+void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo, bool recaptureMouse)
 {
     switch (combo) {
     case KeyComboQuit:
@@ -83,8 +86,12 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
             StreamingPreferences::toggleMouseInputMode(m_MouseMode, m_LastAbsoluteMouseMode);
         const int cursorResult = synchronizeLocalCursorMode();
 
-        // Recapture input
-        setCaptureActive(true);
+        if (recaptureMouse) {
+            setCaptureActive(true);
+        }
+#ifdef Q_OS_WIN32
+        reportStreamWindowMouseSelection(m_Window, mouseSelection());
+#endif
         showMouseModeNotification(true, cursorResult);
         break;
     }
@@ -97,9 +104,10 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
             m_MouseMode = StreamingPreferences::toggleMouseCursorMode(m_MouseMode);
             m_LastAbsoluteMouseMode = m_MouseMode;
             const int cursorResult = synchronizeLocalCursorMode();
-            if (isCaptureActive()) {
-                applyCapturedCursorState();
-            }
+            refreshCapturedCursor();
+#ifdef Q_OS_WIN32
+            reportStreamWindowMouseSelection(m_Window, mouseSelection());
+#endif
             showMouseModeNotification(false, cursorResult);
         } else {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
@@ -296,6 +304,24 @@ void SdlInputHandler::requestHostCursorToggle()
                                 result == KeyboardState::ShortcutResult::Queued ? 2000 : 4000);
 }
 
+bool SdlInputHandler::handleSpecialKeyCombo(SDL_Keycode key, SDL_Scancode scan, bool trigger)
+{
+    // Prefer the printed key for Latin layouts and use the physical key as a fallback.
+    for (const auto& binding : m_SpecialKeyCombos) {
+        if (binding.enabled && binding.keyCode == key) {
+            if (trigger) performSpecialKeyCombo(binding.keyCombo);
+            return true;
+        }
+    }
+    for (const auto& binding : m_SpecialKeyCombos) {
+        if (binding.enabled && binding.scanCode == scan) {
+            if (trigger) performSpecialKeyCombo(binding.keyCombo);
+            return true;
+        }
+    }
+    return false;
+}
+
 void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
 {
     short keyCode;
@@ -313,31 +339,9 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
     if ((event->state == SDL_PRESSED) &&
             (event->keysym.mod & KMOD_CTRL) &&
             (event->keysym.mod & KMOD_ALT) &&
-            (event->keysym.mod & KMOD_SHIFT)) {
-        // First we test the SDLK combos for matches,
-        // that way we ensure that latin keyboard users
-        // can match to the key they see on their keyboards.
-        // If nothing matches that, we'll then go on to
-        // checking scancodes so non-latin keyboard users
-        // can have working hotkeys (though possibly in
-        // odd positions). We must do all SDLK tests before
-        // any scancode tests to avoid issues in cases
-        // where the SDLK for one shortcut collides with
-        // the scancode of another.
-
-        for (int i = 0; i < KeyComboMax; i++) {
-            if (m_SpecialKeyCombos[i].enabled && event->keysym.sym == m_SpecialKeyCombos[i].keyCode) {
-                performSpecialKeyCombo(m_SpecialKeyCombos[i].keyCombo);
-                return;
-            }
-        }
-
-        for (int i = 0; i < KeyComboMax; i++) {
-            if (m_SpecialKeyCombos[i].enabled && event->keysym.scancode == m_SpecialKeyCombos[i].scanCode) {
-                performSpecialKeyCombo(m_SpecialKeyCombos[i].keyCombo);
-                return;
-            }
-        }
+            (event->keysym.mod & KMOD_SHIFT) &&
+            handleSpecialKeyCombo(event->keysym.sym, event->keysym.scancode)) {
+        return;
     }
 
     // Set modifier flags

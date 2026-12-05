@@ -238,7 +238,7 @@ private:
 
     // Qt-based overlay menu
     void showQtOverlayMenu(std::optional<QPoint> pointerGlobalPosition = std::nullopt,
-                           bool closeWhenPointerOutside = true);
+                           bool closeWhenPointerOutside = true, bool fromTitleBar = false);
     void hideQtOverlayMenu();
     void toggleQtOverlayMenu();
     bool isStreamingWindowVisible() const;
@@ -393,6 +393,7 @@ private:
     NvComputer* m_Computer;
     NvApp m_App;
     QString m_LaunchDisplayName;
+    DisplayTabSession m_DisplayTabSession;
     QString m_ClientDisplayName;
     std::optional<bool> m_LaunchUseVdd;
     SDL_Window* m_Window;

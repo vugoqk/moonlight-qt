@@ -124,6 +124,7 @@ void WindowsWindowChrome::setWindow(QWindow* window)
     m_Window = window;
     m_WindowId = 0;
     m_Maximized = false;
+    m_Fullscreen = false;
     m_StateUpdatePending = false;
     if (m_Window) {
         connect(m_Window, &QWindow::visibilityChanged,
@@ -153,6 +154,53 @@ bool WindowsWindowChrome::isMaximized() const
     return m_WindowId && IsZoomed(reinterpret_cast<HWND>(m_WindowId));
 #else
     return m_Window && m_Window->visibility() == QWindow::Maximized;
+#endif
+}
+
+bool WindowsWindowChrome::setFullscreen(bool fullscreen, bool restoreMaximized)
+{
+#ifdef Q_OS_WIN32
+    if (!m_WindowId) return false;
+    if (m_Fullscreen == fullscreen) return true;
+
+    const HWND window = reinterpret_cast<HWND>(m_WindowId);
+    if (fullscreen) {
+        const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO info { sizeof(info) };
+        if (!monitor || !GetMonitorInfoW(monitor, &info) || !GetWindowPlacement(window, &m_WindowedPlacement)) {
+            return false;
+        }
+
+        if (!IsWindowVisible(window)) {
+            m_WindowedPlacement.showCmd = restoreMaximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+        }
+        if (IsZoomed(window)) ShowWindow(window, SW_RESTORE);
+
+        // Keep the overlapped window, its taskbar button and its z-order. Its
+        // custom client area can fill the monitor without changing Win32 styles.
+        m_Fullscreen = true;
+        const RECT& bounds = info.rcMonitor;
+        if (!SetWindowPos(window, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
+                          bounds.bottom - bounds.top, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE)) {
+            m_Fullscreen = false;
+            SetWindowPlacement(window, &m_WindowedPlacement);
+            return false;
+        }
+    }
+    else {
+        m_Fullscreen = false;
+        if (!SetWindowPlacement(window, &m_WindowedPlacement)) {
+            m_Fullscreen = true;
+            return false;
+        }
+    }
+
+    emit fullscreenChanged();
+    return true;
+#else
+    Q_UNUSED(fullscreen)
+    Q_UNUSED(restoreMaximized)
+    return false;
 #endif
 }
 
@@ -346,7 +394,7 @@ bool WindowsWindowChrome::nativeEventFilter(const QByteArray& eventType,
     }
 
     if (nativeMessage->message == WM_NCCALCSIZE) {
-        if (IsZoomed(nativeMessage->hwnd)) {
+        if (!m_Fullscreen && IsZoomed(nativeMessage->hwnd)) {
             const HMONITOR monitor = MonitorFromWindow(nativeMessage->hwnd, MONITOR_DEFAULTTONEAREST);
             MONITORINFO monitorInfo = { sizeof(monitorInfo) };
             if (monitor && GetMonitorInfoW(monitor, &monitorInfo)) {
@@ -374,10 +422,11 @@ bool WindowsWindowChrome::nativeEventFilter(const QByteArray& eventType,
         MONITORINFO monitorInfo = { sizeof(monitorInfo) };
         if (monitor && GetMonitorInfoW(monitor, &monitorInfo)) {
             auto* minMaxInfo = reinterpret_cast<MINMAXINFO*>(nativeMessage->lParam);
-            minMaxInfo->ptMaxPosition.x = monitorInfo.rcWork.left - monitorInfo.rcMonitor.left;
-            minMaxInfo->ptMaxPosition.y = monitorInfo.rcWork.top - monitorInfo.rcMonitor.top;
-            minMaxInfo->ptMaxSize.x = monitorInfo.rcWork.right - monitorInfo.rcWork.left;
-            minMaxInfo->ptMaxSize.y = monitorInfo.rcWork.bottom - monitorInfo.rcWork.top;
+            const RECT& maximizeArea = m_Fullscreen ? monitorInfo.rcMonitor : monitorInfo.rcWork;
+            minMaxInfo->ptMaxPosition.x = maximizeArea.left - monitorInfo.rcMonitor.left;
+            minMaxInfo->ptMaxPosition.y = maximizeArea.top - monitorInfo.rcMonitor.top;
+            minMaxInfo->ptMaxSize.x = maximizeArea.right - maximizeArea.left;
+            minMaxInfo->ptMaxSize.y = maximizeArea.bottom - maximizeArea.top;
             // Keep maximize constrained to the monitor work area, but don't
             // inherit Windows' screen-sized tracking cap for manual resizing.
             // Startup restoration applies its own safety constraints when a
@@ -402,9 +451,14 @@ bool WindowsWindowChrome::nativeEventFilter(const QByteArray& eventType,
         constrainMaximizedDragRestoreSize(nativeMessage->hwnd);
     }
 
-    if (nativeMessage->message != WM_NCHITTEST ||
-            m_Window->visibility() == QWindow::FullScreen ||
-            !m_TitleBar->isVisible()) {
+    if (nativeMessage->message != WM_NCHITTEST) {
+        return false;
+    }
+    if (m_Fullscreen) {
+        *result = HTCLIENT;
+        return true;
+    }
+    if (m_Window->visibility() == QWindow::FullScreen || !m_TitleBar->isVisible()) {
         return false;
     }
 
@@ -469,9 +523,10 @@ bool WindowsWindowChrome::nativeEventFilter(const QByteArray& eventType,
 
     const qreal scale = m_Window->devicePixelRatio();
     const QPointF scenePoint(clientPoint.x / scale, clientPoint.y / scale);
-    const QRectF titleBarRect = m_TitleBar->mapRectToScene(
-            QRectF(0, 0, m_TitleBar->width(), m_TitleBar->height()));
-    if (titleBarRect.contains(scenePoint)) {
+    const auto inDragArea = [&scenePoint](const QQuickItem* area) {
+        return area && area->isVisible() && area->contains(area->mapFromScene(scenePoint));
+    };
+    if (inDragArea(m_TitleBar) || inDragArea(m_AdditionalDragArea)) {
         *result = HTCAPTION;
         return true;
     }

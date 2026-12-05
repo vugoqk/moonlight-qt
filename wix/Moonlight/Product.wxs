@@ -1,5 +1,5 @@
 ﻿<?define ShortName = "Moonlight" ?>
-<?define FullName = "Moonlight V+ for PC Game Streaming Client" ?>
+<?define FullName = "Moonlight V+ for PC Multi-Display" ?>
 
 <?define ShortcutName = "Moonlight V+ for PC" ?>
 <?define ShortcutDesc = "Stream games and other applications from another PC" ?>
@@ -12,7 +12,7 @@
            Version="!(bind.fileVersion.MoonlightExe)"
            Manufacturer="Moonlight V+ Project"
            UpgradeCode="5c09f94e-f809-4c6a-9b7b-597c99f041fe">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." Schedule="afterInstallInitialize" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" />
     <MediaTemplate CompressionLevel="high" EmbedCab="yes" />
 
     <Property Id="APPDATAFOLDER" Value="%LOCALAPPDATA%\Moonlight Game Streaming Project" />

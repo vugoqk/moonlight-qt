@@ -1,10 +1,14 @@
 #include "startstream.h"
 #include "backend/computermanager.h"
 #include "backend/computerseeker.h"
+#include "backend/nvhttp.h"
 #include "streaming/session.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QTimer>
+
+#include <algorithm>
 
 #define COMPUTER_SEEK_TIMEOUT 30000
 #define APP_SEEK_TIMEOUT 10000
@@ -207,6 +211,45 @@ void Launcher::execute(ComputerManager *manager)
     Event event(Event::Executed);
     event.computerManager = manager;
     d->handleEvent(event);
+}
+
+void Launcher::executeDetached(ComputerManager* manager, const QString& hostUuid, quint16 httpsPort)
+{
+    Q_D(Launcher);
+    const QUrl endpoint(QStringLiteral("http://") + d->m_ComputerName);
+    const auto hosts = manager->getComputers();
+    const auto match = std::find_if(hosts.cbegin(), hosts.cend(), [&](const NvComputer* host) {
+        return host->uuid == hostUuid && !host->serverCert.isNull();
+    });
+    if (!hostUuid.isEmpty() && httpsPort && endpoint.isValid() && !endpoint.host().isEmpty() &&
+        endpoint.port() > 0 && match != hosts.cend()) {
+        auto* computer = *match;
+        try {
+            // The parent stream already found a working route. Refresh just
+            // this paired host instead of waking and polling saved computers.
+            QElapsedTimer timer;
+            timer.start();
+            NvHTTP http(NvAddress(endpoint.host(), quint16(endpoint.port())), httpsPort, computer->serverCert,
+                        !computer->isNvidiaServerSoftware, nullptr, hostUuid);
+            NvComputer live(http, http.getServerInfo(NvHTTP::NVLL_NONE, true));
+            const auto app = std::find_if(computer->appList.cbegin(), computer->appList.cend(), [&](const NvApp& app) {
+                return app.id == live.currentGameId && app.id != 0 && app.name == d->m_AppName;
+            });
+            if (live.uuid == hostUuid && live.pairState == NvComputer::PS_PAIRED && app != computer->appList.cend()) {
+                live.activeHttpsPort = httpsPort;
+                auto runningApp = *app;
+                computer->update(live);
+                d->m_State = StateStartSession;
+                qInfo() << "Paired host ready for detached stream in" << timer.elapsed() << "ms";
+                emit sessionCreated(runningApp.name, new Session(computer, runningApp, d->m_Preferences));
+                return;
+            }
+        }
+        catch (const std::exception& e) {
+            qInfo() << "Direct lookup of the paired host failed:" << e.what();
+        }
+    }
+    execute(manager);
 }
 
 void Launcher::quitRunningApp()

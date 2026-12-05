@@ -1,6 +1,16 @@
-# Moonlight V+ for PC
+# Moonlight V+ for PC Multi-Display
 
-[中文](README.md)
+[简体中文](README.md)
+
+This fork of Moonlight V+ integrates monitor tabs into the normal Windows streaming window. Select an active monitor, drag out a tab to stream it in a separate window, and drag it back to merge. With the matching driver, the title bar can create and remove individual virtual displays. The client restores monitor controls after reconnecting and returns to the main window when a stream ends.
+
+The first preview targets Windows x64 with an installer and a portable package. Release notes list the compatible host and driver builds. Update checks use this fork's Releases. For an in-place upgrade, select the existing installation directory. The installer keeps its pairing settings.
+
+[Multi-Display releases](https://github.com/vugoqk/moonlight-qt/releases) · [Issues](https://github.com/vugoqk/moonlight-qt/issues) · [Host](https://github.com/vugoqk/foundation-sunshine) · [Driver](https://github.com/vugoqk/zako-vdd)
+
+Based on [Moonlight V+ for PC](https://github.com/qiin2333/moonlight-qt) under the [GNU GPL v3](LICENSE).
+
+## Upstream documentation
 
 [![Build](https://img.shields.io/github/actions/workflow/status/qiin2333/moonlight-qt/build.yml?branch=master)](https://github.com/qiin2333/moonlight-qt/actions/workflows/build.yml?query=branch%3Amaster)
 [![Downloads](https://img.shields.io/github/downloads/qiin2333/moonlight-qt/total)](https://github.com/qiin2333/moonlight-qt/releases)

@@ -11,8 +11,11 @@ import "theme"
 import "Brand.js" as Brand
 
 Item {
+    id: streamSegue
+
     property Session session
     property string appName
+    property Item quitPage: null
 
     // 正在启动的这个游戏的封面。加载页用它做背景，而不是首页的主机壁纸——
     // 你正要进的是这个游戏，画面就该先切过去。取不到时退回主机壁纸。
@@ -98,12 +101,13 @@ Item {
 
     function quitStarting()
     {
-        // Avoid the push transition animation
-        var component = Qt.createComponent("QuitSegue.qml")
-        stackView.replace(stackView.currentItem, component.createObject(stackView, {"appName": appName}), StackView.Immediate)
+        if (stackView.currentItem !== streamSegue) {
+            return
+        }
 
-        // Show the Qt window again to show quit segue
-        window.visible = true
+        quitPage = stackView.replace(streamSegue, Qt.resolvedUrl("QuitSegue.qml"),
+                                     {"appName": appName}, StackView.Immediate)
+        window.showAfterStreaming()
     }
 
     function sessionFinished(portTestResult)
@@ -112,21 +116,30 @@ Item {
             streamSegueErrorDialog.text += "\n\n" + Brand.text(qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network."))
         }
 
-        // Re-enable GUI gamepad usage now
-        SdlGamepadKeyNavigation.enable()
+        exitAnimation.stop()
+        exitVeil.opacity = 0
 
-        // Pop the StreamSegue off the stack if this is a GUI-based app launch
+        // Finish the page change before exposing the window. A hidden window
+        // may still be showing the fade-out state of the previous page.
         if (!quitAfter) {
-            stackView.pop()
+            if (stackView.currentItem === streamSegue || (quitPage && stackView.currentItem === quitPage)) {
+                stackView.pop(StackView.Immediate)
+            }
+            const page = stackView.currentItem
+            if (page && !stackView.busy) {
+                page.opacity = 1
+                page.x = 0
+            }
         }
+
+        SdlGamepadKeyNavigation.enable()
 
         if (quitAfter && !streamSegueErrorDialog.text) {
             // If this was a CLI launch without errors, exit now
             Qt.quit()
         }
         else {
-            // Show the Qt window again after streaming
-            window.visible = true
+            window.showAfterStreaming()
 
             // Display any launch errors. We do this after
             // the Qt UI is visible again to prevent losing

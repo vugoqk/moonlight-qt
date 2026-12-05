@@ -19,6 +19,13 @@
 
 class NvComputer;
 
+struct DisplayTabSession
+{
+    quint32 parent = 0;
+    quint32 id = 0;
+    QString device;
+};
+
 class NvDisplayMode
 {
 public:
@@ -198,13 +205,16 @@ public:
              bool localAudio, int gamepadMask, bool persistGameControllersOnDisconnect,
              QString& rtspSessionUrl, int screenCombinationMode, const std::optional<bool>& useVdd,
              const QString& displayName, RemoteStreamConfig& remoteStreamConfig,
-             HostPhysicalDisplayMode physicalDisplayMode = HostPhysicalDisplayMode::FollowHost);
+             HostPhysicalDisplayMode physicalDisplayMode = HostPhysicalDisplayMode::FollowHost,
+             DisplayTabSession* displayTabs = nullptr);
 
     QVector<NvApp>
     getAppList();
 
     QVariantList
-    getDisplays();
+    getDisplays(bool* virtualDisplays = nullptr, bool includeVideoTabs = false);
+
+    QJsonObject videoDisplayCommand(const QJsonObject& command);
 
     QImage
     getBoxArt(int appId);

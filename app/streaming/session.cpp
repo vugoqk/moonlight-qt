@@ -50,6 +50,7 @@
 // Scaling the icon down on Win32 looks dreadful, so render at lower res
 #define ICON_SIZE 32
 #include <windows.h>
+#include "streamwindowtabs.h"
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 #else
@@ -229,6 +230,16 @@ QRect qtOverlayGeometryForSdlWindow(SDL_Window* window)
     int x, y, width, height;
     SDL_GetWindowPosition(window, &x, &y);
     SDL_GetWindowSize(window, &width, &height);
+#ifdef Q_OS_WIN32
+    // An embedded SDL window can report an origin relative to its Qt parent. The overlays use screen coordinates.
+    const QRect embeddedVideo = streamWindowVideoRect(window);
+    if (embeddedVideo.isValid()) {
+        x = embeddedVideo.x();
+        y = embeddedVideo.y();
+        width = embeddedVideo.width();
+        height = embeddedVideo.height();
+    }
+#endif
     if (width <= 0 || height <= 0) {
         return {};
     }
@@ -1722,6 +1733,14 @@ bool Session::initialize(QQuickWindow* qtWindow)
         m_StreamConfig.width = (scaledWidth / 8) * 8;
         m_StreamConfig.height = (scaledHeight / 8) * 8;
     }
+#ifdef Q_OS_WIN32
+    const auto detachedSize = streamWindowDetachedVideoSize();
+    if (!detachedSize.isEmpty()) {
+        m_StreamConfig.width = detachedSize.width();
+        m_StreamConfig.height = detachedSize.height();
+        qInfo() << "Detached display video size:" << detachedSize;
+    }
+#endif
 
     int x, y, width, height;
     getWindowDimensions(x, y, width, height);
@@ -2697,7 +2716,18 @@ void Session::updateOptimalWindowDisplayMode()
 
 void Session::toggleFullscreen()
 {
-    bool fullScreen = !isStreamingWindowFullscreen();
+    const bool fullScreen = !isStreamingWindowFullscreen();
+#ifdef Q_OS_WIN32
+    // The visible frame keeps its taskbar button for both sizes. The
+    // embedded renderer remains attached while the frame covers the monitor.
+    if (streamWindowHasFrame(m_Window)) {
+        setStreamWindowFrameFullscreen(m_Window, fullScreen);
+        m_InputHandler->updateKeyboardGrabState();
+        m_InputHandler->updatePointerRegionLock();
+        syncQtOverlayWindowsWithSdlWindowState();
+        return;
+    }
+#endif
 
 #if defined(Q_OS_WIN32) || defined(Q_OS_DARWIN)
     // Destroy the video decoder before toggling full-screen because D3D9 can try
@@ -2772,15 +2802,41 @@ bool Session::setSdlWindowFullscreen(bool fullscreen)
         }
     }
 #endif
-    if (SDL_SetWindowFullscreen(m_Window, fullscreen ? m_FullScreenFlag : 0) != 0) {
+#ifdef Q_OS_WIN32
+    if (fullscreen && m_FullScreenFlag == SDL_WINDOW_FULLSCREEN_DESKTOP) {
+        if (setStreamWindowFrameFullscreen(m_Window, true)) return true;
+        if (streamWindowHasFrame(m_Window)) return false;
+
+        // Fall back to SDL if the video frame could not be created.
+        SDL_ShowWindow(m_Window);
+    }
+    const bool hadFocus = isStreamingWindowFocused();
+    const bool restoreRelativeCapture = !fullscreen && m_InputHandler->isRelativeMouseCaptured();
+    if (restoreRelativeCapture) {
+        m_InputHandler->setCaptureActive(false);
+    }
+#endif
+    const bool changed = SDL_SetWindowFullscreen(m_Window, fullscreen ? m_FullScreenFlag : 0) == 0;
+    if (!changed) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "SDL_SetWindowFullscreen() failed: %s",
                     SDL_GetError());
-        return false;
-    }
-    if (fullscreen) {
+    } else if (fullscreen) {
         SDL_RaiseWindow(m_Window);
+#ifdef Q_OS_WIN32
+        if (hadFocus) {
+            SDL_SetWindowInputFocus(m_Window);
+        }
+#endif
     }
-    return true;
+#ifdef Q_OS_WIN32
+    if (!isStreamingWindowFullscreen()) {
+        showStreamWindowFrame(m_Window);
+    }
+    if (restoreRelativeCapture) {
+        m_InputHandler->setCaptureActive(true);
+    }
+#endif
+    return changed;
 }
 
 bool Session::isStreamingWindowFullscreen() const
@@ -2793,6 +2849,11 @@ bool Session::isStreamingWindowFullscreen() const
     if (m_WaylandStreamWindow != nullptr) {
         return m_WaylandStreamWindow->windowStates().testFlag(Qt::WindowFullScreen);
     }
+#ifdef Q_OS_WIN32
+    if (streamWindowHasFrame(m_Window)) {
+        return streamWindowFrameFullscreen(m_Window);
+    }
+#endif
     return m_Window != nullptr && (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN) != 0;
 }
 
@@ -2803,7 +2864,9 @@ bool Session::usesQtWaylandStreamWindow() const
 
 void Session::minimizeStreamingWindow()
 {
-#ifdef Q_OS_DARWIN
+#ifdef Q_OS_WIN32
+    if (minimizeStreamWindowFrame(m_Window)) return;
+#elif defined(Q_OS_DARWIN)
     // A full-screen Space belongs to the carrier. Remove it before minimizing its SDL child.
     m_MacNotchSpace.reset();
 #endif
@@ -2832,6 +2895,16 @@ QPoint Session::qtOverlayPositionForSdlPoint(int x, int y) const
         return QCursor::pos();
     }
 
+#ifdef Q_OS_WIN32
+    if (streamWindowHasFrame(m_Window)) {
+        int width = 0, height = 0;
+        SDL_GetWindowSize(m_Window, &width, &height);
+        if (width > 0 && height > 0) {
+            x = qRound(qreal(x) * parentRect.width() / width);
+            y = qRound(qreal(y) * parentRect.height() / height);
+        }
+    }
+#endif
     return QPoint(parentRect.x() + x, parentRect.y() + y);
 }
 
@@ -2908,7 +2981,7 @@ void Session::syncWaylandSdlWindowState()
 #endif
 
 void Session::showQtOverlayMenu(std::optional<QPoint> pointerGlobalPosition,
-                                bool closeWhenPointerOutside)
+                                bool closeWhenPointerOutside, bool fromTitleBar)
 {
     if (!m_MenuPanel || m_MenuPanel->isMenuVisible() || m_MenuPanel->isClosing()) return;
     if (!isStreamingWindowVisible()) return;
@@ -2967,8 +3040,11 @@ void Session::showQtOverlayMenu(std::optional<QPoint> pointerGlobalPosition,
                                   mouseMode == StreamingPreferences::MM_ABSOLUTE_LOCAL,
                                   supportsSunshineCursorShortcut(), m_WasCapturedBeforeMenu);
 
-    // Show menu based on user preference
-    switch (m_Preferences->overlayMenuPosition) {
+#ifdef Q_OS_WIN32
+    m_MenuPanel->setTransientParent(streamWindowFrame(m_Window));
+#endif
+    const auto placement = fromTitleBar ? StreamingPreferences::OMP_BUTTON : m_Preferences->overlayMenuPosition;
+    switch (placement) {
     case StreamingPreferences::OMP_LEFT_EDGE:
         m_MenuPanel->showAtLeftEdge(parentRect.x(), parentRect.y(),
                                     parentRect.width(), parentRect.height(),
@@ -3038,6 +3114,9 @@ bool Session::isStreamingWindowVisible() const
         return false;
     }
 
+#ifdef Q_OS_WIN32
+    if (streamWindowHasFrame(m_Window)) return !streamWindowFrameHidden(m_Window);
+#endif
     Uint32 windowFlags = SDL_GetWindowFlags(m_Window);
     return (windowFlags & SDL_WINDOW_SHOWN) &&
            !(windowFlags & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED));
@@ -3049,6 +3128,12 @@ bool Session::isStreamingWindowFocused() const
         return m_WaylandStreamWindow->isActive();
     }
 
+#ifdef Q_OS_WIN32
+    if (auto* frame = streamWindowFrame(m_Window)) {
+        const HWND foreground = GetForegroundWindow();
+        return foreground && GetAncestor(foreground, GA_ROOTOWNER) == reinterpret_cast<HWND>(frame->winId());
+    }
+#endif
     return m_Window != nullptr && (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
@@ -3058,6 +3143,9 @@ bool Session::isStreamingWindowMinimized() const
     if (m_WaylandStreamWindow != nullptr) {
         return WaylandQtSdlBridge::isStreamWindowMinimized(m_WaylandStreamWindow);
     }
+#endif
+#ifdef Q_OS_WIN32
+    if (streamWindowHasFrame(m_Window)) return streamWindowFrameHidden(m_Window);
 #endif
     return m_Window != nullptr && (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_MINIMIZED) != 0;
 }
@@ -3091,6 +3179,13 @@ void Session::syncQtOverlayWindowsWithSdlWindowState()
         return;
     }
 
+#ifdef Q_OS_WIN32
+    if (streamWindowHasFrame(m_Window) && !isStreamingWindowFullscreen()) {
+        if (m_MenuButton->isButtonVisible()) m_MenuButton->hideButton();
+        return;
+    }
+#endif
+
     if (m_Preferences->overlayMenuPosition != StreamingPreferences::OMP_BUTTON ||
         (m_MenuPanel && (m_MenuPanel->isMenuVisible() || m_MenuPanel->isClosing()))) {
         m_MenuButton->hideButton();
@@ -3123,6 +3218,7 @@ void Session::dispatchQtMenuAction(OverlayMenuPanel::MenuAction action)
 
     // Map OverlayMenuPanel::MenuAction to SdlInputHandler::KeyCombo
     SdlInputHandler::KeyCombo combo;
+    bool recaptureMouse = true;
     switch (action) {
     case OverlayMenuPanel::MenuAction::Quit:
         combo = SdlInputHandler::KeyComboQuit;
@@ -3140,6 +3236,11 @@ void Session::dispatchQtMenuAction(OverlayMenuPanel::MenuAction action)
         break;
     case OverlayMenuPanel::MenuAction::ToggleMouseMode:
         combo = SdlInputHandler::KeyComboToggleMouseMode;
+        if (m_MenuPanel && m_MenuPanel->isClosing()) {
+            // The overlay holds focus until its close animation finishes.
+            m_WasCapturedBeforeMenu = true;
+            recaptureMouse = false;
+        }
         break;
     case OverlayMenuPanel::MenuAction::ToggleCursorHide:
         combo = SdlInputHandler::KeyComboToggleCursorHide;
@@ -3258,7 +3359,7 @@ void Session::dispatchQtMenuAction(OverlayMenuPanel::MenuAction action)
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "Qt overlay menu action: %d", (int)action);
-    m_InputHandler->performSpecialKeyCombo(combo);
+    m_InputHandler->performSpecialKeyCombo(combo, recaptureMouse);
 
     // Restore mouse capture after window-state-changing actions complete
     if (m_DeferCaptureRestore) {
@@ -4094,6 +4195,9 @@ public:
 
 bool Session::tryReconnect()
 {
+#ifdef Q_OS_WIN32
+    updateStreamWindowTabSession(m_Window, {}, {});
+#endif
     // Drop any forwarded USB device so the reconnect starts from a clean state.
     teardownUsbTunnel();
 
@@ -4258,6 +4362,10 @@ bool Session::tryReconnect()
     m_SuppressConnectionErrorDialog = false;
 
     if (reconnected) {
+#ifdef Q_OS_WIN32
+        updateStreamWindowTabSession(m_Window, m_DisplayTabSession,
+                                     QSize(m_ActiveVideoWidth, m_ActiveVideoHeight));
+#endif
         // moonlight-common-c has already called drSetup() with the new video
         // format. Recreate the decoder through the normal reset path.
         SDL_Event resetEvent = {};
@@ -4488,12 +4596,39 @@ bool Session::startConnectionAsync()
             sdrWhiteBrightness
         );
         m_LastClientSdrWhiteNits = sdrWhiteBrightness;
-        http.startApp(resumingSession ? "resume" : "launch", m_Computer->isNvidiaServerSoftware,
-                      m_App.id, &m_StreamConfig, enableGameOptimizations,
-                      m_Preferences->playAudioOnHost, m_InputHandler->getAttachedGamepadMask(),
-                      !m_Preferences->multiController, rtspSessionUrl,
-                      m_Preferences->screenCombinationMode, m_LaunchUseVdd, m_LaunchDisplayName,
-                      remoteStreamConfig, hostConnectionInfo.physicalDisplayMode);
+        auto displayName = m_LaunchDisplayName;
+        auto useVdd = m_LaunchUseVdd;
+        auto physicalDisplayMode = hostConnectionInfo.physicalDisplayMode;
+        int screenMode = m_Preferences->screenCombinationMode;
+        DisplayTabSession* displayTabs = nullptr;
+#ifdef Q_OS_WIN32
+        displayTabs = &m_DisplayTabSession;
+        m_DisplayTabSession.parent = streamWindowParentSession();
+        if (m_DisplayTabSession.parent) {
+            displayName = streamWindowDetachedTarget();
+            useVdd = false;
+            screenMode = -1;
+            physicalDisplayMode = HostPhysicalDisplayMode::FollowHost;
+            remoteStreamConfig.remoteResolution = false;
+            remoteStreamConfig.remoteFps = false;
+            remoteStreamConfig.originalStreamWidth = m_StreamConfig.width;
+            remoteStreamConfig.originalStreamHeight = m_StreamConfig.height;
+        }
+#endif
+        http.startApp(resumingSession ? "resume" : "launch",
+                      m_Computer->isNvidiaServerSoftware,
+                      m_App.id, &m_StreamConfig,
+                      enableGameOptimizations,
+                      m_Preferences->playAudioOnHost,
+                      m_InputHandler->getAttachedGamepadMask(),
+                      !m_Preferences->multiController,
+                      rtspSessionUrl,
+                      screenMode,
+                      useVdd,
+                      displayName,
+                      remoteStreamConfig,
+                      physicalDisplayMode,
+                      displayTabs);
 
         try {
             updateHostConnectionInfoFromServerInfo(http.getServerInfo(NvHTTP::NVLL_NONE, true),
@@ -4590,8 +4725,15 @@ bool Session::startConnectionAsync()
     // A reconnect reuses callbacks that moonlight-common-c already filled in
     prepareVideoCallbacksForConnection(&m_VideoCallbacks);
 
+    auto* audioCallbacks = &m_AudioCallbacks;
+#ifdef Q_OS_WIN32
+    if (isDetachedStreamWindow()) {
+        // The main video window already plays the host audio.
+        audioCallbacks = nullptr;
+    }
+#endif
     int err = LiStartConnection(&preparedHostInfo.info, &m_StreamConfig, &k_ConnCallbacks,
-                                &m_VideoCallbacks, &m_AudioCallbacks,
+                                &m_VideoCallbacks, audioCallbacks,
                                 NULL, 0, NULL, 0);
     if (err != 0) {
         // We already displayed an error dialog in the stage failure
@@ -4706,8 +4848,12 @@ void Session::start()
 
     // Initialize the gamepad code with the effective (post-preflight) capability.
     // NB: m_InputHandler must be initialized before starting the connection.
+    std::optional<StreamingPreferences::MouseSelection> initialMouseSelection;
+#ifdef Q_OS_WIN32
+    initialMouseSelection = streamWindowInitialMouseSelection();
+#endif
     m_InputHandler = new SdlInputHandler(*m_Preferences, m_StreamConfig.width,
-                                         m_StreamConfig.height, enablePhysicalDualSenseHaptics);
+                                         m_StreamConfig.height, enablePhysicalDualSenseHaptics, initialMouseSelection);
     updateDualSenseHapticsControllerTarget();
 
     // Kick off the async connection thread then return to the caller to pump the event loop
@@ -5008,6 +5154,11 @@ void Session::exec()
 
     // We always want a resizable window with High DPI enabled
     Uint32 defaultWindowFlags = SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE;
+#ifdef Q_OS_WIN32
+    if (!m_IsFullScreen || isDetachedStreamWindow() || m_FullScreenFlag == SDL_WINDOW_FULLSCREEN_DESKTOP) {
+        defaultWindowFlags |= SDL_WINDOW_HIDDEN;
+    }
+#else
 
     // If we're starting in windowed mode and the Moonlight GUI is maximized or
     // minimized, match that with the streaming window.
@@ -5030,6 +5181,8 @@ void Session::exec()
         }
 #endif
     }
+
+#endif
 
     // We use only the computer name on macOS to match Apple conventions where the
     // app name is featured in the menu bar and the document name is in the title bar.
@@ -5088,6 +5241,40 @@ void Session::exec()
     }
 
     m_InputHandler->setWindow(m_Window, false);
+#ifdef Q_OS_WIN32
+    const auto guiStates = m_QtWindow ? m_QtWindow->windowStates() : Qt::WindowStates {};
+    attachStreamWindowTabs(m_Window, m_Computer, m_App.name, m_DisplayTabSession,
+                           QSize(m_ActiveVideoWidth, m_ActiveVideoHeight), !m_IsFullScreen,
+                           guiStates.testFlag(Qt::WindowMaximized), guiStates.testFlag(Qt::WindowMinimized),
+                           m_Preferences, [this] { syncQtOverlayWindowsWithSdlWindowState(); },
+                           [this](int width, int height) {
+                               if (width == m_ActiveVideoWidth && height == m_ActiveVideoHeight) return;
+                               m_ActiveVideoWidth = width;
+                               m_ActiveVideoHeight = height;
+                               if (m_InputHandler) m_InputHandler->setStreamSize(width, height);
+                               SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Display tab video now %dx%d", width, height);
+                               SDL_Event reset {};
+                               reset.type = SDL_RENDER_DEVICE_RESET;
+                               pushEventOrWarn(reset);
+                           }, [this](QPoint anchor) {
+                               if (m_MenuPanel && m_MenuPanel->isMenuVisible()) hideQtOverlayMenu();
+                               else showQtOverlayMenu(anchor, false, true);
+                           }, [this](SDL_Keycode key, bool trigger) {
+                               if (key == SDLK_o) {
+                                   if (trigger) toggleQtOverlayMenu();
+                                   return true;
+                               }
+                               return m_InputHandler && m_InputHandler->handleSpecialKeyCombo(key, SDL_SCANCODE_UNKNOWN, trigger);
+                           }, m_InputHandler->mouseSelection(), [this](StreamingPreferences::MouseSelection selection) {
+                               if (!m_InputHandler) return;
+                               m_InputHandler->applyGroupMouseSelection(selection, isStreamingWindowFocused());
+                               if (m_MenuPanel && m_MenuPanel->isMenuVisible()) {
+                                   m_MenuPanel->updateMouseState(StreamingPreferences::isAbsoluteMouseMode(selection.mode),
+                                                                 selection.mode == StreamingPreferences::MM_ABSOLUTE_LOCAL,
+                                                                 supportsSunshineCursorShortcut(), m_WasCapturedBeforeMenu);
+                               }
+                           });
+#endif
 #ifdef HAS_QT_SDL_WAYLAND_BRIDGE
     syncWaylandSdlWindowState();
 #endif
@@ -5118,8 +5305,12 @@ void Session::exec()
     updateOptimalWindowDisplayMode();
 
     // Enter full screen if requested
-    const bool awaitingFullScreenEntry =
+    bool awaitingFullScreenEntry =
         m_IsFullScreen && m_WaylandStreamWindow == nullptr && setSdlWindowFullscreen(true);
+#ifdef Q_OS_WIN32
+    // The framed borderless transition is synchronous.
+    awaitingFullScreenEntry = awaitingFullScreenEntry && !streamWindowHasFrame(m_Window);
+#endif
 
     // 串流窗口就位之后才隐藏界面窗口。
     //
@@ -5289,7 +5480,11 @@ void Session::exec()
         showQtOverlayMenu(globalPosition, closeWhenPointerOutside);
     });
 
-    if (m_Preferences->overlayMenuPosition == StreamingPreferences::OMP_BUTTON) {
+    if (m_Preferences->overlayMenuPosition == StreamingPreferences::OMP_BUTTON
+#ifdef Q_OS_WIN32
+            && (!streamWindowHasFrame(m_Window) || isStreamingWindowFullscreen()) && isStreamingWindowVisible()
+#endif
+    ) {
         // Show button at initial position
         const QRect parentRect = qtOverlayParentGeometry();
         if (parentRect.isValid()) {
@@ -5321,6 +5516,9 @@ void Session::exec()
         // Qt owns the native Wayland toplevel and must continuously process
         // configure, input, and close events for the surface imported by SDL.
         return m_WaylandStreamWindow != nullptr ||
+#ifdef Q_OS_WIN32
+               streamWindowHasFrame(m_Window) ||
+#endif
                (m_MenuPanel && m_MenuPanel->needsEventProcessing()) ||
                (m_MenuButton && m_MenuButton->needsEventProcessing()) ||
                (m_Toast && m_Toast->needsEventProcessing()) || m_UsbCapabilityPending ||
@@ -5553,10 +5751,6 @@ void Session::exec()
                     m_AudioMuted = true;
                 }
                 m_InputHandler->notifyFocusLost();
-                // Close overlay menu when main window loses focus
-                if (m_MenuPanel && m_MenuPanel->isMenuVisible()) {
-                    m_MenuPanel->closeMenu();
-                }
                 syncQtOverlayWindowsWithSdlWindowState();
                 break;
             case SDL_WINDOWEVENT_FOCUS_GAINED:
@@ -5569,6 +5763,10 @@ void Session::exec()
                 break;
             case SDL_WINDOWEVENT_LEAVE:
                 m_InputHandler->notifyMouseLeave();
+                m_InputHandler->refreshCapturedCursor();
+                break;
+            case SDL_WINDOWEVENT_ENTER:
+                m_InputHandler->refreshCapturedCursor();
                 break;
             case SDL_WINDOWEVENT_HIDDEN:
             case SDL_WINDOWEVENT_MINIMIZED:
@@ -5584,6 +5782,7 @@ void Session::exec()
                 // DISPLAY_CHANGED：同一块屏上改系统缩放只会发 SIZE_CHANGED。
                 // 比例没变时这个调用会直接返回，挂宽一点不亏。
                 m_InputHandler->refreshRemoteCursorScale();
+                m_InputHandler->refreshCapturedCursor();
                 break;
             }
 
@@ -5708,6 +5907,11 @@ void Session::exec()
 
             // Destroy the old decoder
             delete m_VideoDecoder;
+            m_VideoDecoder = nullptr;
+#ifdef Q_OS_WIN32
+            // Resize between swap chains, so the compositor cannot scale the previous tab's buffer.
+            applyStreamWindowPendingVideoFit(m_Window);
+#endif
 
             // Insert a barrier to discard any additional window events
             // that could cause the renderer to be and recreated again.
@@ -5929,7 +6133,10 @@ void Session::exec()
             // Disabled and button modes do not perform per-motion edge checks.
             // Relative motion carries captured game input rather than a stable
             // pointer location, so it must never be interpreted as an edge hit.
-            if (m_MenuPanel && (!qtWaylandOverlay || !SDL_GetRelativeMouseMode()) &&
+            if (m_MenuPanel && !m_InputHandler->isRelativeMouseCaptured() &&
+#ifdef Q_OS_WIN32
+                (!streamWindowHasFrame(m_Window) || isStreamingWindowFullscreen()) &&
+#endif
                 !m_MenuPanel->isMenuVisible() && !m_MenuPanel->isClosing() &&
                 m_Preferences->overlayMenuPosition != StreamingPreferences::OMP_DISABLED &&
                 m_Preferences->overlayMenuPosition != StreamingPreferences::OMP_BUTTON) {

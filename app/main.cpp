@@ -80,6 +80,10 @@ static QString getStartupApplicationDir(const char* argv0)
 #include "cli/listapps.h"
 #include "cli/quitstream.h"
 #include "cli/startstream.h"
+#ifdef Q_OS_WIN32
+#include "streaming/streamwindowtabs.h"
+#include <QTimer>
+#endif
 #include "cli/pair.h"
 #include "cli/commandlineparser.h"
 #include "path.h"
@@ -1567,7 +1571,39 @@ int main(int argc, char *argv[])
             QString host    = streamParser.getHost();
             QString appName = streamParser.getAppName();
             auto launcher   = new CliStartStream::Launcher(host, appName, preferences, &app);
-            engine.rootContext()->setContextProperty("launcher", launcher);
+#ifdef Q_OS_WIN32
+            if (isDetachedStreamWindow()) {
+                hasGUI = false;
+                app.setQuitOnLastWindowClosed(false);
+                auto* manager = new ComputerManager(preferences);
+                manager->setParent(launcher);
+                QObject::connect(launcher, &CliStartStream::Launcher::failed, &app, [](const QString& error) {
+                    qWarning().noquote() << error;
+                    QCoreApplication::exit(EXIT_FAILURE);
+                });
+                QObject::connect(launcher, &CliStartStream::Launcher::appQuitRequired, &app, [] {
+                    QCoreApplication::exit(EXIT_FAILURE);
+                });
+                QObject::connect(launcher, &CliStartStream::Launcher::sessionCreated, &app,
+                                 [launcher](const QString&, Session* session) {
+                    session->setParent(launcher);
+                    QObject::connect(session, &Session::readyForDeletion, launcher, [] {
+                        QCoreApplication::quit();
+                    }, Qt::QueuedConnection);
+                    if (!session->initialize(nullptr)) {
+                        QCoreApplication::exit(EXIT_FAILURE);
+                        return;
+                    }
+                    session->start();
+                });
+                QTimer::singleShot(0, launcher, [launcher, manager] {
+                    launcher->executeDetached(manager, streamWindowHostUuid(), streamWindowHostHttpsPort());
+                });
+            } else
+#endif
+            {
+                engine.rootContext()->setContextProperty("launcher", launcher);
+            }
             break;
         }
     case GlobalCommandLineParser::QuitRequested:

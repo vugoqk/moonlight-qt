@@ -223,7 +223,8 @@ void NvHTTP::startApp(QString verb, bool isGfe, int appId, PSTREAM_CONFIGURATION
                       bool persistGameControllersOnDisconnect, QString& rtspSessionUrl,
                       int screenCombinationMode, const std::optional<bool>& useVdd,
                       const QString& displayName, RemoteStreamConfig& remoteStreamConfig,
-                      HostPhysicalDisplayMode physicalDisplayMode)
+                      HostPhysicalDisplayMode physicalDisplayMode,
+                      DisplayTabSession* displayTabs)
 {
     int riKeyId;
 
@@ -304,6 +305,12 @@ void NvHTTP::startApp(QString verb, bool isGfe, int appId, PSTREAM_CONFIGURATION
                      ? QStringLiteral("&physicalScreenMode=off")
                      : QStringLiteral("&physicalScreenMode=artwork");
     }
+    if (displayTabs && !isGfe) {
+        query += "&displayTabs=1";
+        if (displayTabs->parent) {
+            query += "&displayTabParent=" + QString::number(displayTabs->parent);
+        }
+    }
     if (remoteStreamConfig.maxBrightness > 0) {
         query += "&maxBrightness="+QString::number(remoteStreamConfig.maxBrightness, 'f', 3)+
                  "&minBrightness="+QString::number(remoteStreamConfig.minBrightness, 'f', 6)+
@@ -331,6 +338,13 @@ void NvHTTP::startApp(QString verb, bool isGfe, int appId, PSTREAM_CONFIGURATION
     verifyResponseStatus(response);
 
     rtspSessionUrl = getXmlString(response, "sessionUrl0");
+    if (displayTabs) {
+        displayTabs->id = getXmlString(response, "displayTabSessionId").toUInt();
+        displayTabs->device = getXmlString(response, "displayTabDeviceId");
+        if (displayTabs->parent && !displayTabs->id) {
+            throw GfeHttpResponseException(501, "This host does not support detached display tabs");
+        }
+    }
 }
 
 void
@@ -438,8 +452,11 @@ NvHTTP::getAppList()
 }
 
 QVariantList
-NvHTTP::getDisplays()
+NvHTTP::getDisplays(bool* virtualDisplays, bool includeVideoTabs)
 {
+    if (virtualDisplays) {
+        *virtualDisplays = false;
+    }
     QVariantList displays;
 
     try {
@@ -463,9 +480,17 @@ NvHTTP::getDisplays()
             return displays;
         }
 
+        if (virtualDisplays) {
+            const auto workspace = root.value("display_workspace").toObject();
+            *virtualDisplays = workspace.value("version").toInt() == 1 && workspace.value("virtual_displays").toBool();
+        }
+        int physicalTabNumber = 0;
         QJsonArray displaysArray = root.value("displays").toArray();
         for (int i = 0; i < displaysArray.size(); i++) {
             QJsonObject displayObj = displaysArray[i].toObject();
+            if (includeVideoTabs && !displayObj.value("is_active").toBool(true)) {
+                continue;
+            }
 
             const QString displayName = displayObj.value("display_name").toString();
             QString friendlyName = displayObj.value("friendly_name").toString();
@@ -481,10 +506,41 @@ NvHTTP::getDisplays()
                 displayTarget = displayName.isEmpty() ? friendlyName : displayName;
             }
 
+            const bool automaticDisplay = displayObj.value("workspace_virtual_automatic").toBool();
+            if (automaticDisplay && !includeVideoTabs) {
+                continue;
+            }
+            const auto virtualNumber = displayObj.value("workspace_virtual_number").toInt();
+            const auto virtualInstance = displayObj.value("workspace_virtual_instance").toString();
+            if (virtualNumber > 0) {
+                friendlyName = automaticDisplay ?
+                    QCoreApplication::translate("StreamWindowTabs", "Automatic display %1").arg(virtualNumber) :
+                    QCoreApplication::translate("VirtualDisplayMenu", "Virtual display %1").arg(virtualNumber);
+            }
+
+            const bool virtualDisplay = displayObj.value("workspace_tab_virtual").toBool();
+            if (includeVideoTabs && !virtualDisplay) {
+                friendlyName = QCoreApplication::translate("StreamWindowTabs", "Display %1 (%2)")
+                                   .arg(++physicalTabNumber).arg(friendlyName);
+            }
+
             QVariantMap display;
             display["name"] = friendlyName;
             display["id"] = QStringLiteral("physical:%1:%2").arg(i).arg(displayTarget);
             display["target"] = displayTarget;
+            display["index"] = i;
+            if (includeVideoTabs) {
+                display["tabRemoveToken"] = displayObj.value("workspace_tab_remove_token").toString();
+                display["virtualDisplay"] = virtualDisplay;
+                display["primary"] = displayObj.value("is_primary").toBool();
+                display["displayWidth"] = displayObj.value("display_width").toInt();
+                display["displayHeight"] = displayObj.value("display_height").toInt();
+            }
+            if (virtualNumber > 0 && !virtualInstance.isEmpty()) {
+                display["id"] = QStringLiteral("virtual:%1").arg(virtualInstance);
+                display["virtualToken"] = displayObj.value("workspace_virtual_token").toString();
+                display["virtualNumber"] = virtualNumber;
+            }
             displays.append(display);
         }
     } catch (...) {
@@ -492,6 +548,19 @@ NvHTTP::getDisplays()
     }
 
     return displays;
+}
+
+
+QJsonObject NvHTTP::videoDisplayCommand(const QJsonObject& command)
+{
+    try {
+        return openJsonConnectionToObject(m_BaseUrlHttps, "workspace/virtual-display", command,
+                                          true, REQUEST_TIMEOUT_MS, NvLogLevel::NVLL_VERBOSE);
+    } catch (const QtNetworkReplyException& e) {
+        return {{"status_message", e.toQString()}};
+    } catch (const GfeHttpResponseException& e) {
+        return {{"status_message", e.toQString()}};
+    }
 }
 
 void

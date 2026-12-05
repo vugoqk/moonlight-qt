@@ -75,7 +75,7 @@ win32 {
     }
 
     INCLUDEPATH += $$PWD/../libs/windows/include
-    LIBS += ws2_32.lib winmm.lib dxva2.lib ole32.lib uuid.lib gdi32.lib user32.lib d3d9.lib dwmapi.lib dbghelp.lib advapi32.lib
+    LIBS += ws2_32.lib winmm.lib dxva2.lib ole32.lib uuid.lib gdi32.lib user32.lib d3d9.lib dwmapi.lib dbghelp.lib advapi32.lib comctl32.lib
 }
 macx:!disable-prebuilts {
     !exists($$PWD/../libs/mac) {
@@ -692,6 +692,11 @@ qt-sdl-wayland-bridge {
 
 require-qt-sdl-wayland-bridge:!qt-sdl-wayland-bridge {
     error("The AppImage requires Linux, Qt 6.5+, Wayland, and sdl2-compat 2.32.50+")
+}
+
+win32 {
+    SOURCES += streaming/streamwindowtabs.cpp streaming/input/winrelativemouse.cpp
+    HEADERS += streaming/streamwindowtabs.h streaming/input/winrelativemouse.h
 }
 
 RESOURCES += \
