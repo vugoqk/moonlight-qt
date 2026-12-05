@@ -12,6 +12,9 @@
   <PropertyGroup>
     <AcceptEula>wix7</AcceptEula>
   </PropertyGroup>
+  <PropertyGroup Condition=" '$(X64Only)' == 'true' ">
+    <DefineConstants>$(DefineConstants);X64Only=1</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup Condition="$(SIGN)!=''">
     <SignOutput>true</SignOutput>
   </PropertyGroup>

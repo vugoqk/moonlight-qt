@@ -23,6 +23,10 @@
     <bal:Condition Message="This version of Moonlight V+ for PC requires Windows 10 or later." Condition="VersionNT &gt;= v10.0" />
     <bal:Condition Message="This version of Moonlight V+ for PC requires a 64-bit version of Windows." Condition="NativeMachine &lt;&gt; 332" />
 
+    <?ifdef X64Only ?>
+    <bal:Condition Message="This installer requires Windows on x64." Condition="(VersionNT64 AND NOT NativeMachine) OR (NativeMachine = 34404)" />
+    <?endif ?>
+
     <Variable Name="InstallFolder" Type="formatted" Value="[ProgramFiles6432Folder]Moonlight Game Streaming" />
 
     <!-- Define "Add desktop shortcut" -checkbox's state by defining a variable
@@ -40,10 +44,12 @@
                         Result="version"
                         Variable="VCREDIST_14_x64" />
 
+    <?ifndef X64Only ?>
     <util:ProductSearch Id="VCREDIST_14_ARM64"
                         UpgradeCode="$(var.VCREDIST_ARM64_UPGRADE_CODE)"
                         Result="version"
                         Variable="VCREDIST_14_ARM64" />
+    <?endif ?>
 
     <BootstrapperApplication>
       <bal:WixStandardBootstrapperApplication ShowVersion="yes"
@@ -76,6 +82,7 @@
         <ExitCode Value="1638" Behavior="success" />
       </ExePackage>
 
+      <?ifndef X64Only ?>
       <ExePackage Cache="remove"
                   PerMachine="yes"
                   Permanent="yes"
@@ -95,6 +102,7 @@
         <!-- Newer version installed is fine -->
         <ExitCode Value="1638" Behavior="success" />
       </ExePackage>
+      <?endif ?>
 
       <MsiPackage Id="Moonlight_x64"
                   SourceFile="$(env.BUILD_ROOT)\build-x64-$(env.BUILD_CONFIG)\Moonlight.msi"
@@ -105,6 +113,7 @@
         <MsiProperty Name="ADDDESKTOPSHORTCUT" Value="[AddDesktopShortcutCheckbox]" />
       </MsiPackage>
 
+      <?ifndef X64Only ?>
       <MsiPackage Id="Moonlight_arm64"
                   SourceFile="$(env.BUILD_ROOT)\build-arm64-$(env.BUILD_CONFIG)\Moonlight.msi"
                   Name="Moonlight_arm64.msi"
@@ -113,6 +122,7 @@
         <MsiProperty Name="INSTALLFOLDER" Value="[InstallFolder]" />
         <MsiProperty Name="ADDDESKTOPSHORTCUT" Value="[AddDesktopShortcutCheckbox]" />
       </MsiPackage>
+      <?endif ?>
     </Chain>
 
   </Bundle>
