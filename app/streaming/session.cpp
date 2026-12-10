@@ -5246,7 +5246,10 @@ void Session::exec()
     attachStreamWindowTabs(m_Window, m_Computer, m_App.name, m_DisplayTabSession,
                            QSize(m_ActiveVideoWidth, m_ActiveVideoHeight), !m_IsFullScreen,
                            guiStates.testFlag(Qt::WindowMaximized), guiStates.testFlag(Qt::WindowMinimized),
-                           m_Preferences, [this] { syncQtOverlayWindowsWithSdlWindowState(); },
+                           m_Preferences, [this] {
+                               if (m_InputHandler) m_InputHandler->updateKeyboardGrabState();
+                               syncQtOverlayWindowsWithSdlWindowState();
+                           },
                            [this](int width, int height) {
                                if (width == m_ActiveVideoWidth && height == m_ActiveVideoHeight) return;
                                m_ActiveVideoWidth = width;
@@ -5743,6 +5746,17 @@ void Session::exec()
             break;
 
         case SDL_WINDOWEVENT:
+#ifdef Q_OS_WIN32
+            if (streamWindowHasFrame(m_Window) &&
+                (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
+                 event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) &&
+                (event.window.data1 != StreamWindowNativeKeyboardFocus ||
+                 event.window.windowID != SDL_GetWindowID(m_Window))) {
+                // The Qt frame is the foreground window. Use the native
+                // child-focus events in order, even after a quick refocus.
+                break;
+            }
+#endif
             // Early handling of some events
             switch (event.window.event) {
             case SDL_WINDOWEVENT_FOCUS_LOST:

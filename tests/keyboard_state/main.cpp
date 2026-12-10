@@ -92,6 +92,24 @@ int main(int argc, char** argv)
     });
     require(calls == 0, "empty state must not send spurious releases");
 
+    const auto control = KeyboardState::pack(static_cast<short>(0x80A2), 0, 0);
+    QSet<uint32_t> held;
+    QSet<uint32_t> sent;
+    require(KeyboardState::sendKeyTransition(held, sent, control, true, [] { return -1; }) == -1 &&
+                held.isEmpty() && sent.isEmpty(), "a failed key-down cannot leave a remote key held");
+    require(KeyboardState::sendKeyTransition(held, sent, control, true, [] { return 0; }) == 0 &&
+                held.contains(control) && sent.contains(control), "a forwarded Ctrl down must be tracked");
+    require(KeyboardState::sendKeyTransition(held, sent, control, false, [] { return -1; }) == -1 &&
+                held.contains(control), "a rejected Ctrl up must remain pending for focus cleanup");
+    require(KeyboardState::raiseKeys(held, true, [](uint32_t) { return 0; }) == 0 && held.isEmpty(),
+            "focus cleanup must be able to retry the rejected Ctrl up");
+    int staleReleaseCalls = 0;
+    KeyboardState::sendKeyTransition(held, sent, control, false, [&] {
+        staleReleaseCalls++;
+        return 0;
+    });
+    require(staleReleaseCalls == 0, "an SDL-generated duplicate release must not be sent again");
+
     // Sunshine only recognizes N after three real modifier down events. The
     // menu shortcut must not disturb unrelated held keys or leave modifiers down.
     QSet<uint32_t> chordLocal{ enter };

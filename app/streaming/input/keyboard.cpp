@@ -520,7 +520,7 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                 modifiers |= MODIFIER_EXTENDED;
                 break;
             case SDL_SCANCODE_LGUI:
-                if (!isSystemKeyCaptureActive()) {
+                if (event->state == SDL_PRESSED && !isSystemKeyCaptureActive()) {
                     return;
                 }
                 keyCode = m_SwapWinAltKeys ? 0xA4 : 0x5B;
@@ -529,7 +529,7 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                 }
                 break;
             case SDL_SCANCODE_RGUI:
-                if (!isSystemKeyCaptureActive()) {
+                if (event->state == SDL_PRESSED && !isSystemKeyCaptureActive()) {
                     return;
                 }
                 keyCode = m_SwapWinAltKeys ? 0xA5 : 0x5C;
@@ -628,32 +628,20 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
 
     const uint32_t keyState = KeyboardState::pack(keyCode, modifiers, flags);
 
-    // Track the local physical state separately from keys forwarded during this
-    // connection. A forwarded key remains in the latter set until a connection
-    // boundary confirms that cleanup has been attempted.
-    if (event->state == SDL_PRESSED) {
-        m_KeysDown.insert(keyState);
-    }
-    else {
-        m_KeysDown.remove(keyState);
-    }
-
-    const char keyAction = event->state == SDL_PRESSED ? KEY_ACTION_DOWN : KEY_ACTION_UP;
-
-    SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
-                 "Keyboard %s: scancode=%d sym=%d vk=0x%04x modifiers=0x%02x flags=0x%02x keysDown=%d",
-                 event->state == SDL_PRESSED ? "down" : "up",
-                 (int)event->keysym.scancode,
-                 (int)event->keysym.sym,
-                 (int)(0x8000 | keyCode),
-                 (int)(unsigned char)modifiers,
-                 (int)(unsigned char)flags,
-                 (int)m_KeysDown.count());
-
-    int rc = LiSendKeyboardEvent2(0x8000 | keyCode,
-                                  keyAction,
-                                  modifiers,
-                                  flags);
+    const bool pressed = event->state == SDL_PRESSED;
+    const char keyAction = pressed ? KEY_ACTION_DOWN : KEY_ACTION_UP;
+    const int rc = KeyboardState::sendKeyTransition(m_KeysDown, m_ForwardedKeys, keyState, pressed, [&] {
+        SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                     "Keyboard %s: scancode=%d sym=%d vk=0x%04x modifiers=0x%02x flags=0x%02x keysDown=%d",
+                     pressed ? "down" : "up",
+                     (int)event->keysym.scancode,
+                     (int)event->keysym.sym,
+                     (int)(uint16_t)keyCode,
+                     (int)(unsigned char)modifiers,
+                     (int)(unsigned char)flags,
+                     (int)m_KeysDown.count());
+        return LiSendKeyboardEvent2(keyCode, keyAction, modifiers, flags);
+    });
     if (rc != 0) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "LiSendKeyboardEvent2 failed: rc=%d action=%s scancode=%d vk=0x%04x keysDown=%d",
@@ -662,13 +650,8 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                     (int)event->keysym.scancode,
                     (int)(0x8000 | keyCode),
                     (int)m_KeysDown.count());
-    } else if (event->state == SDL_PRESSED) {
-        // LiSendKeyboardEvent2() only confirms that the event was accepted by
-        // the client. Keep the key in the connection ledger until cleanup so a
-        // later disconnect can release it even if the queued KEY_UP was lost.
-        m_ForwardedKeys.insert(keyState);
     }
-    if (event->state == SDL_PRESSED && event->keysym.scancode == SDL_SCANCODE_N &&
+    if (pressed && event->keysym.scancode == SDL_SCANCODE_N &&
         (event->keysym.mod & KMOD_CTRL) && (event->keysym.mod & KMOD_ALT) &&
         (event->keysym.mod & KMOD_SHIFT) && Session::get() != nullptr &&
         Session::get()->supportsSunshineCursorShortcut() &&

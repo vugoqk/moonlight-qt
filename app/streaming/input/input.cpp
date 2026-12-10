@@ -891,6 +891,9 @@ void SdlInputHandler::notifyFocusGained()
     if (SDL_GetWindowWMInfo(m_Window, &info) && info.subsystem == SDL_SYSWM_WINDOWS) {
         ImmAssociateContext(info.info.win.window, NULL);
     }
+    if (streamWindowHasFrame(m_Window)) {
+        updateKeyboardGrabState();
+    }
 #endif
 }
 
@@ -920,6 +923,22 @@ void SdlInputHandler::updateKeyboardGrabState()
         }
     }
 
+#ifdef Q_OS_WIN32
+    if (streamWindowHasFrame(m_Window)) {
+        // SDL only grabs the foreground HWND. The stream's SDL window is a child
+        // of the Qt frame, so use the grab tied to that child's native focus.
+#if SDL_VERSION_ATLEAST(2, 0, 15)
+        SDL_SetWindowKeyboardGrab(m_Window, SDL_FALSE);
+#endif
+        const bool wasGrabbed = m_KeyboardCaptureActive;
+        m_KeyboardCaptureActive = setStreamWindowKeyboardGrab(m_Window, shouldGrab);
+        if (wasGrabbed && !m_KeyboardCaptureActive) {
+            raiseAllKeys();
+        }
+        return;
+    }
+#endif
+
 #if SDL_VERSION_ATLEAST(2, 0, 15)
     // On SDL 2.0.15+, we can get keyboard-only grab on Win32, X11, and Wayland.
     // SDL 2.0.18 adds keyboard grab on macOS (if built with non-AppStore APIs).
@@ -938,6 +957,12 @@ bool SdlInputHandler::isSystemKeyCaptureActive()
     if (m_Window == nullptr) {
         return false;
     }
+
+#ifdef Q_OS_WIN32
+    if (streamWindowHasFrame(m_Window)) {
+        return m_KeyboardCaptureActive && streamWindowKeyboardGrabActive(m_Window);
+    }
+#endif
 
     // NB: We used to check SDL_WINDOW_KEYBOARD_GRABBED here, but this isn't
     // always set when capture "fails" on SDL3, even though the user may have
@@ -1019,6 +1044,9 @@ void SdlInputHandler::setCaptureActive(bool active)
 #ifdef Q_OS_WIN32
         setStreamWindowRelativeMouseCapture(m_Window, false);
         releaseEmbeddedMouseButtons();
+        if (streamWindowHasFrame(m_Window)) {
+            raiseAllKeys();
+        }
 #endif
         if (SDL_GetRelativeMouseMode()) {
             SDL_SetRelativeMouseMode(SDL_FALSE);

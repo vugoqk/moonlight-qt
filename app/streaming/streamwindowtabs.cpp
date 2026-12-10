@@ -6,6 +6,7 @@
 #include "settings/streamingpreferences.h"
 #include "video/overlaymenubutton.h"
 #include "input/winrelativemouse.h"
+#include "input/winshortcutcapture.h"
 
 #include <QCoreApplication>
 #include <QCursor>
@@ -1211,7 +1212,7 @@ public:
           m_preferences(preferences), m_frameChanged(std::move(frameChanged)),
           m_streamSizeChanged(std::move(streamSizeChanged)), m_openMenu(std::move(openMenu)),
           m_shortcut(std::move(shortcut)), m_mouseSelectionChanged(std::move(mouseSelectionChanged)),
-          m_streamSize(streamSize)
+          m_streamSize(streamSize), m_keyboardCapture(window)
     {
         if (m_window == m_root && session.id) {
             Host host;
@@ -1355,6 +1356,17 @@ public:
         PostMessageW(frameWindow(m_window), WM_SYSCOMMAND, SC_MINIMIZE, 0);
     }
 
+    bool keyboardGrabActive() const { return m_keyboardCapture.active(); }
+
+    bool setKeyboardGrab(bool grab)
+    {
+        if (grab && m_embedded) {
+            return m_keyboardCapture.start();
+        }
+        m_keyboardCapture.stop();
+        return false;
+    }
+
     bool relativeMouseCaptureActive() const { return m_relativeMouse.active(); }
 
     void setRelativeMouseCapture(bool active)
@@ -1371,20 +1383,11 @@ public:
 
     std::optional<LRESULT> handle(UINT message, WPARAM wParam, LPARAM lParam)
     {
-        if (message == WM_KILLFOCUS && m_relativeMouse.active()) {
-            m_resumeRelativeMouse = fullscreen();
-            m_relativeMouse.stop();
-            // SDL does not see the keyboard-focus transition for its native child window.
-            m_relativeFocusLost = true;
-            reportRelativeFocus(SDL_WINDOWEVENT_FOCUS_LOST);
+        if (message == WM_KILLFOCUS && m_embedded) {
+            setVideoKeyboardFocus(false);
         }
-        else if (message == WM_SETFOCUS) {
-            if (m_resumeRelativeMouse) {
-                m_resumeRelativeMouse = !m_relativeMouse.start(m_sdl, m_window);
-            }
-            if (std::exchange(m_relativeFocusLost, false)) {
-                reportRelativeFocus(SDL_WINDOWEVENT_FOCUS_GAINED);
-            }
+        else if (message == WM_SETFOCUS && m_embedded) {
+            setVideoKeyboardFocus(true);
         }
         else if (message == WM_SETCURSOR && m_relativeMouse.active() && LOWORD(lParam) == HTCLIENT) {
             SetCursor(nullptr);
@@ -1463,12 +1466,33 @@ protected:
     }
 
 private:
-    void reportRelativeFocus(Uint8 change) const
+    void setVideoKeyboardFocus(bool focused)
     {
+        if (m_videoKeyboardFocused == focused) {
+            return;
+        }
+        m_videoKeyboardFocused = focused;
+        if (focused) {
+            if (m_resumeRelativeMouse) {
+                m_resumeRelativeMouse = !m_relativeMouse.start(m_sdl, m_window);
+            }
+        } else {
+            m_keyboardCapture.stop();
+            if (m_relativeMouse.active()) {
+                m_resumeRelativeMouse = fullscreen();
+                m_relativeMouse.stop();
+            }
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+            // The Win32 SDL backend only observes foreground changes for top-level HWNDs.
+            SDL_ResetKeyboard();
+#endif
+        }
+
         SDL_Event event {};
         event.type = SDL_WINDOWEVENT;
         event.window.windowID = SDL_GetWindowID(m_sdl);
-        event.window.event = change;
+        event.window.event = focused ? SDL_WINDOWEVENT_FOCUS_GAINED : SDL_WINDOWEVENT_FOCUS_LOST;
+        event.window.data1 = StreamWindowNativeKeyboardFocus;
         SDL_PushEvent(&event);
     }
 
@@ -1492,7 +1516,13 @@ private:
             connect(m_frame.get(), &QWindow::heightChanged, this, [this] { layoutVideo(); });
             connect(m_frame.get(), &QWindow::xChanged, this, &Chrome::queueFrameChanged);
             connect(m_frame.get(), &QWindow::yChanged, this, &Chrome::queueFrameChanged);
-            connect(m_frame.get(), &QWindow::activeChanged, this, &Chrome::queueFrameChanged);
+            connect(m_frame.get(), &QWindow::activeChanged, this, [this] {
+                if (m_embedded) {
+                    setVideoKeyboardFocus(GetFocus() == m_window &&
+                                          GetForegroundWindow() == frameWindow(m_window));
+                }
+                queueFrameChanged();
+            });
             connect(m_frame.get(), &QWindow::screenChanged, this, [this] {
                 layoutVideo();
                 queueFrameChanged();
@@ -1761,8 +1791,9 @@ private:
     QSize m_lastFittedVideoArea;
     int m_videoTop = 0;
     WinRelativeMouseCapture m_relativeMouse;
+    WinShortcutCapture m_keyboardCapture;
+    bool m_videoKeyboardFocused = false;
     bool m_resumeRelativeMouse = false;
-    bool m_relativeFocusLost = false;
     bool m_embedded = false;
     bool m_announced = false;
     bool m_startMaximized = false;
@@ -1944,6 +1975,18 @@ bool minimizeStreamWindowFrame(SDL_Window* window)
     if (!chrome || !chrome->framed()) return false;
     chrome->minimize();
     return true;
+}
+
+bool setStreamWindowKeyboardGrab(SDL_Window* window, bool grab)
+{
+    auto* chrome = windowChrome(window);
+    return chrome && chrome->setKeyboardGrab(grab);
+}
+
+bool streamWindowKeyboardGrabActive(SDL_Window* window)
+{
+    const auto* chrome = windowChrome(window);
+    return chrome && chrome->keyboardGrabActive();
 }
 
 void setStreamWindowRelativeMouseCapture(SDL_Window* window, bool active)

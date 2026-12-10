@@ -32,6 +32,28 @@ inline char flags(uint32_t state)
     return static_cast<char>((state >> 24) & 0xFF);
 }
 
+// Keep a held key until its release has actually been accepted for sending.
+template <typename Sender>
+int sendKeyTransition(QSet<uint32_t>& held, QSet<uint32_t>& forwarded, uint32_t key,
+                      bool pressed, Sender send)
+{
+    if (!pressed && !held.contains(key)) {
+        return 0;
+    }
+
+    const int result = send();
+    if (result == 0) {
+        if (pressed) {
+            held.insert(key);
+            // Keep the connection ledger for a final release if the stream drops.
+            forwarded.insert(key);
+        } else {
+            held.remove(key);
+        }
+    }
+    return result;
+}
+
 // Sunshine detects its shortcuts from the actual modifier transitions. A
 // modifier bitmask on the N packet alone does not activate the shortcut.
 // Never release a key that was already held by this client, and retain failed

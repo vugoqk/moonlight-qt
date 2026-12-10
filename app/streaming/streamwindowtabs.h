@@ -42,5 +42,9 @@ QRect streamWindowVideoRect(SDL_Window* window);
 bool streamWindowHasFrame(SDL_Window* window);
 bool streamWindowFrameHidden(SDL_Window* window);
 bool minimizeStreamWindowFrame(SDL_Window* window);
+// SDL window-event data1 marks focus notifications from the native video child.
+constexpr Sint32 StreamWindowNativeKeyboardFocus = 1;
+bool setStreamWindowKeyboardGrab(SDL_Window* window, bool grab);
+bool streamWindowKeyboardGrabActive(SDL_Window* window);
 void setStreamWindowRelativeMouseCapture(SDL_Window* window, bool active);
 bool streamWindowRelativeMouseCaptureActive(SDL_Window* window);

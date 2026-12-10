@@ -695,8 +695,10 @@ require-qt-sdl-wayland-bridge:!qt-sdl-wayland-bridge {
 }
 
 win32 {
-    SOURCES += streaming/streamwindowtabs.cpp streaming/input/winrelativemouse.cpp
-    HEADERS += streaming/streamwindowtabs.h streaming/input/winrelativemouse.h
+    SOURCES += streaming/streamwindowtabs.cpp streaming/input/winrelativemouse.cpp \
+               streaming/input/winshortcutcapture.cpp
+    HEADERS += streaming/streamwindowtabs.h streaming/input/winrelativemouse.h \
+               streaming/input/winshortcutcapture.h
 }
 
 RESOURCES += \
