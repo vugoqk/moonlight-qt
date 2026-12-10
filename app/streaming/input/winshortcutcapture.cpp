@@ -1,8 +1,20 @@
 #include "winshortcutcapture.h"
 
+#include <SDL_events.h>
 #include <SDL_log.h>
 #include <algorithm>
 #include <cstdint>
+
+namespace {
+constexpr std::array<SDL_Scancode, 4> arrowScancodes {
+    SDL_SCANCODE_LEFT, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_DOWN
+};
+
+bool isArrowKey(DWORD key)
+{
+    return key >= VK_LEFT && key <= VK_DOWN;
+}
+}
 
 thread_local WinShortcutCapture* WinShortcutCapture::s_active = nullptr;
 
@@ -63,9 +75,43 @@ void WinShortcutCapture::stop()
 void WinShortcutCapture::sendToVideo(const KBDLLHOOKSTRUCT& event, bool pressed,
                                      bool wasPressed) const
 {
+    const bool winKey = event.vkCode == VK_LWIN || event.vkCode == VK_RWIN;
+    if (winKey || isArrowKey(event.vkCode)) {
+        if (pressed && wasPressed) {
+            return;
+        }
+
+        SDL_Keymod modifiers = SDL_GetModState();
+        SDL_Scancode scancode;
+        if (winKey) {
+            // A grabbed Win key stays up in Windows' key state. SDL checks
+            // that state each pump for the Qt-framed video and would release
+            // a WM_KEYDOWN immediately. Carry the modifier separately.
+            const bool left = event.vkCode == VK_LWIN;
+            const SDL_Keymod mask = left ? KMOD_LGUI : KMOD_RGUI;
+            modifiers = static_cast<SDL_Keymod>(pressed ? modifiers | mask : modifiers & ~mask);
+            SDL_SetModState(modifiers);
+            scancode = left ? SDL_SCANCODE_LGUI : SDL_SCANCODE_RGUI;
+        }
+        else {
+            // A mapped navigation VK can arrive without an extended scan
+            // code. SDL can otherwise interpret it as a numeric keypad key.
+            scancode = arrowScancodes[event.vkCode - VK_LEFT];
+        }
+
+        SDL_Event key {};
+        key.type = pressed ? SDL_KEYDOWN : SDL_KEYUP;
+        key.key.windowID = m_sdlWindowId;
+        key.key.state = pressed ? SDL_PRESSED : SDL_RELEASED;
+        key.key.keysym = {scancode, SDL_GetKeyFromScancode(scancode),
+                          static_cast<Uint16>(modifiers), 0};
+        if (SDL_PushEvent(&key) < 0) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not queue captured key transition: %s", SDL_GetError());
+        }
+        return;
+    }
+
     // Reuse SDL's WM_KEY* path, including its scancode mapping and modifier state.
-    // This message only goes to our own video child. Windows never sees it as
-    // physical input, so a forwarded Win key cannot trigger the client shell.
     std::uint32_t flags = 1u | ((event.scanCode & 0xFFu) << 16);
     if (event.flags & LLKHF_EXTENDED) {
         flags |= 1u << 24;
@@ -91,6 +137,12 @@ LRESULT CALLBACK WinShortcutCapture::keyboardHook(int code, WPARAM message, LPAR
         return state.virtualKey == keyEvent.vkCode;
     });
     if (key == capture->m_keys.end()) {
+        return CallNextHookEx(nullptr, code, message, event);
+    }
+
+    if (isArrowKey(keyEvent.vkCode) && !key->captured && keyEvent.scanCode != 0 &&
+        ((keyEvent.flags & LLKHF_EXTENDED) || !(keyEvent.flags & LLKHF_INJECTED))) {
+        // Leave physical arrow and numeric keypad events on the native path.
         return CallNextHookEx(nullptr, code, message, event);
     }
 

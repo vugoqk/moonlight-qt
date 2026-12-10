@@ -1,12 +1,14 @@
 #pragma once
 
 #include <qt_windows.h>
+#include <SDL_stdinc.h>
 #include <array>
 
 class WinShortcutCapture
 {
 public:
-    explicit WinShortcutCapture(HWND window) : m_window(window) {}
+    WinShortcutCapture(HWND window, Uint32 sdlWindowId)
+        : m_window(window), m_sdlWindowId(sdlWindowId) {}
     ~WinShortcutCapture();
     WinShortcutCapture(const WinShortcutCapture&) = delete;
     WinShortcutCapture& operator=(const WinShortcutCapture&) = delete;
@@ -29,6 +31,8 @@ private:
     static thread_local WinShortcutCapture* s_active;
 
     HWND m_window;
+    Uint32 m_sdlWindowId;
     HHOOK m_hook = nullptr;
-    std::array<Key, 5> m_keys {{{VK_LWIN}, {VK_RWIN}, {VK_TAB}, {VK_ESCAPE}, {VK_SNAPSHOT}}};
+    std::array<Key, 9> m_keys {{{VK_LWIN}, {VK_RWIN}, {VK_TAB}, {VK_ESCAPE}, {VK_SNAPSHOT},
+                                {VK_LEFT}, {VK_UP}, {VK_RIGHT}, {VK_DOWN}}};
 };

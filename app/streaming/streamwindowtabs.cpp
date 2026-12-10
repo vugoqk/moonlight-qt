@@ -1212,7 +1212,7 @@ public:
           m_preferences(preferences), m_frameChanged(std::move(frameChanged)),
           m_streamSizeChanged(std::move(streamSizeChanged)), m_openMenu(std::move(openMenu)),
           m_shortcut(std::move(shortcut)), m_mouseSelectionChanged(std::move(mouseSelectionChanged)),
-          m_streamSize(streamSize), m_keyboardCapture(window)
+          m_streamSize(streamSize), m_keyboardCapture(window, SDL_GetWindowID(sdl))
     {
         if (m_window == m_root && session.id) {
             Host host;
