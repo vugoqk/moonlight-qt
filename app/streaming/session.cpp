@@ -4385,8 +4385,6 @@ bool Session::tryReconnect()
         resetEvent.type = SDL_RENDER_DEVICE_RESET;
         pushEventOrWarn(resetEvent);
 
-        // Streaming is healthy again, so a subsequent SDL_QUIT is expected
-        // to mean a real termination rather than another reconnect.
         m_UnexpectedTermination = false;
 
         // startConnectionAsync() may have requested a mic toggle for the
@@ -4399,9 +4397,8 @@ bool Session::tryReconnect()
     }
 
     if (cancelled) {
-        // User asked to quit during reconnect; honor it without an error dialog.
+        // Cancelling a retry ends the stream without closing the application.
         m_UserRequestedDisconnect = true;
-        m_ShouldExit = true;
         m_UnexpectedTermination = false;
     }
 
@@ -5082,6 +5079,14 @@ static const int k_StreamEnterVeilMs = 380;
 // 万一平台不发 SIZE_CHANGED，也不能让界面窗口一直留着。
 static const Uint32 k_FullScreenEntryTimeoutMs = 1200;
 
+static void releaseStreamingVideo()
+{
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    // SDL can queue an app quit alongside the last video window's close event.
+    // Consume pending stream quits before the GUI takes over the SDL queue.
+    SDL_FlushEvent(SDL_QUIT);
+}
+
 void Session::exec()
 {
 
@@ -5096,7 +5101,7 @@ void Session::exec()
         stopControllerRumbleAtConnectionBoundary(m_InputHandler);
         delete m_InputHandler;
         m_InputHandler = nullptr;
-        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        releaseStreamingVideo();
         QThreadPool::globalInstance()->start(new DeferredSessionCleanupTask(this));
         // Release the forwarded USB device with the stream, not with the Session.
         teardownUsbTunnel();
@@ -5251,7 +5256,7 @@ void Session::exec()
         stopControllerRumbleAtConnectionBoundary(m_InputHandler);
         delete m_InputHandler;
         m_InputHandler = nullptr;
-        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        releaseStreamingVideo();
         QThreadPool::globalInstance()->start(new DeferredSessionCleanupTask(this));
         return;
     }
@@ -6483,7 +6488,7 @@ DispatchDeferredCleanup:
         SDL_FreeSurface(iconSurface);
     }
 
-    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    releaseStreamingVideo();
     // Release the forwarded USB device with the stream.
     teardownUsbTunnel();
 
