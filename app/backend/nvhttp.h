@@ -24,6 +24,7 @@ struct DisplayTabSession
     quint32 parent = 0;
     quint32 id = 0;
     QString device;
+    bool scopedDisconnect = false;
 };
 
 class NvDisplayMode

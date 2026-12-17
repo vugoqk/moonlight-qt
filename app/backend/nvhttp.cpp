@@ -341,6 +341,7 @@ void NvHTTP::startApp(QString verb, bool isGfe, int appId, PSTREAM_CONFIGURATION
     if (displayTabs) {
         displayTabs->id = getXmlString(response, "displayTabSessionId").toUInt();
         displayTabs->device = getXmlString(response, "displayTabDeviceId");
+        displayTabs->scopedDisconnect = getXmlString(response, "workspaceDisconnect") == "1";
         if (displayTabs->parent && !displayTabs->id) {
             throw GfeHttpResponseException(501, "This host does not support detached display tabs");
         }

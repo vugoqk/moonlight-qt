@@ -66,6 +66,7 @@
 #define SDL_CODE_FLUSH_TOUCHPAD_FRAME 106
 #define SDL_CODE_CURSOR_UPDATE 107
 #define SDL_CODE_FLUSH_CURSOR_VISIBILITY 108
+#define SDL_CODE_STREAM_TERMINATED 110
 #if defined(Q_OS_WIN32) || defined(Q_OS_DARWIN) || \
         defined(HAVE_LINUX_DISPLAY_EVENT_MONITOR)
 #define SDL_CODE_PROCESS_QT_OVERLAY_EVENTS 109
@@ -602,6 +603,10 @@ void Session::clStageFailed(int stage, int errorCode)
 
 void Session::clConnectionTerminated(int errorCode)
 {
+    if (s_ActiveSession->m_UserRequestedDisconnect) {
+        return;
+    }
+
     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
     s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
 
@@ -639,25 +644,17 @@ void Session::clConnectionTerminated(int errorCode)
                     "Connection interrupted (error %d); attempting to reconnect",
                     errorCode);
 
-        // Wake the main loop so it can begin the reconnect flow
-        SDL_Event event;
-        event.type = SDL_QUIT;
-        event.quit.timestamp = SDL_GetTicks();
-        pushEventOrWarn(event);
-        return;
+    }
+    else {
+        s_ActiveSession->displayTerminationError(errorCode);
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Connection terminated: %d", errorCode);
     }
 
-    // Display the termination dialog if this was not intended
-    s_ActiveSession->displayTerminationError(errorCode);
-
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Connection terminated: %d",
-                 errorCode);
-
-    // Push a quit event to the main loop
-    SDL_Event event;
-    event.type = SDL_QUIT;
-    event.quit.timestamp = SDL_GetTicks();
+    // Transport failure and a local exit can occur on different threads.
+    // Keep their events distinct so a retry never retires the workspace.
+    SDL_Event event {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_STREAM_TERMINATED;
     pushEventOrWarn(event);
 }
 
@@ -2437,13 +2434,19 @@ private:
 
     void run() override
     {
-        // Only quit the running app if our session terminated gracefully
-        bool shouldQuit =
-                !m_Session->m_UnexpectedTermination &&
-                m_Session->m_Preferences->quitAppAfter;
+        bool detached = false;
+#ifdef Q_OS_WIN32
+        detached = isDetachedStreamWindow();
+#endif
+        const bool endWorkspace = m_Session->m_UserRequestedDisconnect && !detached;
+        const bool quitApp = endWorkspace && !m_Session->m_UnexpectedTermination &&
+                             m_Session->m_Preferences->quitAppAfter;
+        const auto& displaySession = m_Session->m_DisplayTabSession;
+        const bool disconnectWorkspace = endWorkspace && displaySession.scopedDisconnect;
+        const bool quitLegacyApp = quitApp && !displaySession.scopedDisconnect && !displaySession.id;
 
         // Notify the UI
-        if (shouldQuit) {
+        if (quitLegacyApp) {
             emit m_Session->quitStarting();
         }
         else {
@@ -2460,13 +2463,20 @@ private:
         if (m_Session->m_DualSenseHapticsRenderer != nullptr) {
             m_Session->m_DualSenseHapticsRenderer->setControllerTarget(-1);
         }
+        if (disconnectWorkspace) {
+            NvHTTP http(m_Session->m_Computer);
+            const auto response = http.videoDisplayCommand({{"action", "disconnect"}, {"quit_app", quitApp}});
+            if (response.value("status_code").toInt() != 200) {
+                qWarning() << "The host did not acknowledge the workspace exit";
+            }
+        }
         LiStopConnection();
         stopControllerRumbleAtConnectionBoundary(nullptr);
         delete m_Session->m_DualSenseHapticsRenderer;
         m_Session->m_DualSenseHapticsRenderer = nullptr;
 
-        // Perform a best-effort app quit
-        if (shouldQuit) {
+        // Perform a best-effort app quit on legacy hosts without a shared workspace.
+        if (quitLegacyApp) {
             NvHTTP http(m_Session->m_Computer);
 
             // Logging is already done inside NvHTTP
@@ -4236,14 +4246,15 @@ bool Session::tryReconnect()
     m_SuppressConnectionErrorDialog = true;
 
     bool reconnected = false;
-    bool cancelled = false;
+    bool cancelled = m_UserRequestedDisconnect;
 
-    // Returns true if the user wants to cancel the reconnect (close/quit/Esc)
-    auto isCancelEvent = [](const SDL_Event& ev) -> bool {
+    // Returns true if the user wants to cancel the reconnect (close/quit/Esc).
+    auto isCancelEvent = [this](const SDL_Event& ev) -> bool {
         if (ev.type == SDL_QUIT) {
             return true;
         }
-        if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE) {
+        if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE &&
+            ev.window.windowID == SDL_GetWindowID(m_Window)) {
             return true;
         }
         if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_ESCAPE) {
@@ -4258,7 +4269,9 @@ bool Session::tryReconnect()
         }
 
         if (ev.type == SDL_USEREVENT) {
-            handleSdlUserEvent(ev.user);
+            if (ev.user.code != SDL_CODE_STREAM_TERMINATED) {
+                handleSdlUserEvent(ev.user);
+            }
             return false;
         }
 
@@ -4386,7 +4399,8 @@ bool Session::tryReconnect()
     }
 
     if (cancelled) {
-        // User asked to quit during reconnect; honor it without an error dialog
+        // User asked to quit during reconnect; honor it without an error dialog.
+        m_UserRequestedDisconnect = true;
         m_ShouldExit = true;
         m_UnexpectedTermination = false;
     }
@@ -4792,6 +4806,7 @@ void Session::setShouldExit(bool quitHostApp)
         m_Preferences->quitAppAfter = true;
     }
 
+    m_UserRequestedDisconnect = true;
     m_ShouldExit = true;
 }
 
@@ -4865,6 +4880,7 @@ void Session::start()
 
 void Session::interrupt()
 {
+    m_UserRequestedDisconnect = true;
     // Stop any connection in progress
     LiInterruptConnection();
 
@@ -5711,12 +5727,22 @@ void Session::exec()
         const bool filterLocalMouseForStylusReplay = m_StylusReplayTest &&
                 m_StylusReplayTest->shouldFilterLocalMouseInput();
 #endif
+        if (event.type == SDL_QUIT ||
+            (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE &&
+             event.window.windowID == SDL_GetWindowID(m_Window))) {
+            m_UserRequestedDisconnect = true;
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "User exited streaming");
+            goto DispatchDeferredCleanup;
+        }
+
         switch (event.type) {
-        case SDL_QUIT:
-            // If the connection was interrupted by a transient network problem
-            // (rather than a user-initiated quit), try to silently reconnect
-            // before tearing the session down.
-            if (m_ConnectionInterrupted && !m_ShouldExit) {
+        case SDL_USEREVENT:
+            if (event.user.code != SDL_CODE_STREAM_TERMINATED) {
+                handleSdlUserEvent(event.user);
+                break;
+            }
+
+            if (m_ConnectionInterrupted && !m_UserRequestedDisconnect) {
 #ifdef MOONLIGHT_ENABLE_FUNCTION_TESTS
                 // A replay timeline belongs to one protocol connection. Do not
                 // resume overdue samples against a newly established session.
@@ -5733,17 +5759,11 @@ void Session::exec()
                 // Reconnect gave up or was cancelled. Show the original
                 // termination error (unless the user asked to quit) and
                 // fall through to cleanup.
-                if (!m_ShouldExit) {
+                if (!m_UserRequestedDisconnect) {
                     displayTerminationError(m_LastTerminationErrorCode);
                 }
             }
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Quit event received");
             goto DispatchDeferredCleanup;
-
-        case SDL_USEREVENT:
-            handleSdlUserEvent(event.user);
-            break;
 
         case SDL_WINDOWEVENT:
 #ifdef Q_OS_WIN32
