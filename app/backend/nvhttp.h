@@ -18,6 +18,7 @@
 #include <optional>
 
 class NvComputer;
+class ReconnectBudget;
 
 struct DisplayTabSession
 {
@@ -181,6 +182,7 @@ public:
                     int timeoutMs = 2000);
 
     void setServerCert(QSslCertificate serverCert);
+    void setReconnectBudget(const ReconnectBudget* budget) { m_ReconnectBudget = budget; }
     void setAddress(NvAddress address);
     void setHttpsPort(uint16_t port);
     void setTrueUid(bool useTrueUid);
@@ -257,6 +259,7 @@ private:
                                NvLogLevel logLevel = NvLogLevel::NVLL_VERBOSE);
 
     NvAddress m_Address;
+    const ReconnectBudget* m_ReconnectBudget = nullptr;
     QNetworkAccessManager* m_Nam;
     QSslCertificate m_ServerCert;
     bool m_UseTrueUid;

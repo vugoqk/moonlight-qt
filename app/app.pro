@@ -1,4 +1,4 @@
-QT += core quick network quickcontrols2 svg widgets gui-private
+QT += core concurrent quick network quickcontrols2 svg widgets gui-private
 !config_SL: QT += multimedia
 # Linux StatusNotifier requires a registered host, not just its watcher.
 # Keep builds without Qt D-Bus (e.g. embedded targets) supported.
@@ -194,7 +194,7 @@ win32 {
 }
 win32:!winrt {
     DEFINES += HAVE_WINDOWS_RAW_TOUCHPAD HAVE_WINDOWS_PEN_INPUT HAVE_PHYSICAL_DS5_HAPTICS
-    LIBS += -lhid
+    LIBS += -lhid -lsetupapi
     SOURCES += \
         streaming/input/wintouchpad.cpp \
         streaming/input/winpen.cpp
@@ -289,6 +289,8 @@ SOURCES += \
     gui/appmodel.cpp \
     streaming/streamutils.cpp \
     backend/autoupdatechecker.cpp \
+    backend/updatemanifest.cpp \
+    backend/updatefeed.cpp \
     backend/portableupdateinstaller.cpp \
     path.cpp \
     settings/mappingmanager.cpp \
@@ -298,6 +300,8 @@ SOURCES += \
     gui/windowswindowchrome.cpp \
     streaming/video/overlaymanager.cpp \
     streaming/video/overlaymenupanel.cpp \
+    streaming/audio/systemvolume.cpp \
+    streaming/audio/systemvolumecontroller.cpp \
     streaming/video/overlaybuttonposition.cpp \
     streaming/video/overlaymenubutton.cpp \
     streaming/video/overlaytoast.cpp \
@@ -332,6 +336,7 @@ HEADERS += \
     backend/nvcomputer.h \
     backend/hostphysicaldisplaymode.h \
     backend/nvhttp.h \
+    backend/reconnectbudget.h \
     backend/usbforwardingcapability.h \
     backend/nvpairingmanager.h \
     backend/computermanager.h \
@@ -358,11 +363,13 @@ HEADERS += \
     streaming/clipboardhelperclient.h \
     streaming/clipboardipc.h \
     streaming/audio/renderers/renderer.h \
+    streaming/audio/playbackvolume.h \
     streaming/audio/dualsensehaptics.h \
     streaming/audio/dualsensehapticscalibration.h \
     streaming/audio/dualsensehapticsrouting.h \
     streaming/audio/dualsensehapticsstream.h \
     streaming/audio/dualsensehapticscontrol.h \
+    streaming/audio/dualsensehapticsbt.h \
     streaming/audio/renderers/sdl.h \
     gui/computermodel.h \
     gui/appmodel.h \
@@ -370,6 +377,8 @@ HEADERS += \
     streaming/bandwidth.h \
     streaming/streamutils.h \
     backend/autoupdatechecker.h \
+    backend/updatemanifest.h \
+    backend/updatefeed.h \
     backend/portableupdateinstaller.h \
     path.h \
     settings/mappingmanager.h \

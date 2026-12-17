@@ -282,6 +282,7 @@ public:
 
     // 公开 performSpecialKeyCombo 以便从悬浮菜单调用
     void performSpecialKeyCombo(KeyCombo combo, bool recaptureMouse = true);
+    KeyCombo matchSpecialKeyCombo(const SDL_KeyboardEvent& event) const;
 
     // The Sunshine shortcut needs actual modifier key events, not only the
     // modifier bitmask. Only the overlay invokes this synthetic chord.
@@ -317,15 +318,17 @@ public:
 
     // Update the gamepad mouse setting at runtime
     void setGamepadMouse(bool enabled) { m_GamepadMouse = enabled; }
+    SDL_Rect getVideoRegion(int windowWidth, int windowHeight) const;
 
 private:
+    KeyCombo matchSpecialKeyCombo(SDL_Keycode key, SDL_Scancode scan) const;
+
     bool isAbsoluteMouseMode() const
     {
         return StreamingPreferences::isAbsoluteMouseMode(m_MouseMode);
     }
     void getWindowCoordinateSize(int* width, int* height) const;
     SDL_Rect getVideoRegion() const;
-    SDL_Rect getVideoRegion(int windowWidth, int windowHeight) const;
     static bool isMouseInVideoRegion(int mouseX, int mouseY, const SDL_Rect& region);
 
     qreal getRemoteCursorScale() const;

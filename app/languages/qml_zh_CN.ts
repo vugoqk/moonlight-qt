@@ -48,6 +48,34 @@
         <translation>无法检查更新。</translation>
     </message>
     <message>
+        <source>Unable to connect to the update service. You can download the latest version from the release page.</source>
+        <translation>无法连接更新服务，可以直接去发布页下载最新版。</translation>
+    </message>
+    <message>
+        <source>The update check timed out. You can download the latest version from the release page.</source>
+        <translation>检查更新超时，可以直接去发布页下载最新版。</translation>
+    </message>
+    <message>
+        <source>The update service refused the request for now. Please try again later.</source>
+        <translation>更新服务暂时拒绝了请求，请稍后再试。</translation>
+    </message>
+    <message>
+        <source>The update service is temporarily unavailable. Please try again later.</source>
+        <translation>更新服务暂时不可用，请稍后再试。</translation>
+    </message>
+    <message>
+        <source>The update information failed verification. Please download the latest version from the release page.</source>
+        <translation>更新信息校验失败，请到发布页手动下载。</translation>
+    </message>
+    <message>
+        <source>Up to date as of %1.</source>
+        <translation>截至 %1 已是最新版本。</translation>
+    </message>
+    <message>
+        <source>Release page</source>
+        <translation>发布页</translation>
+    </message>
+    <message>
         <source>Website</source>
         <translation>官网</translation>
     </message>
@@ -1650,6 +1678,14 @@
         <translation>当你结束流式传输时，这将关闭正在运行的应用程序或游戏。这会导致你失去所有未保存的游戏进度！</translation>
     </message>
     <message>
+        <source>Download files copied on the host</source>
+        <translation>下载主机上复制的文件</translation>
+    </message>
+    <message>
+        <source>When a file is copied on the host PC, download it to this Mac right away so it can be pasted. Turn this off to skip those downloads; text and image clipboard sync keep working. Takes effect from the next streaming session.</source>
+        <translation>当主机上复制文件时，立即将其下载到本机，以便粘贴。关闭后将跳过这些下载；文本、图片等其它剪贴板同步不受影响。从下一次串流会话开始生效。</translation>
+    </message>
+    <message>
         <source>Software Settings</source>
         <translation>软件设置</translation>
     </message>
@@ -2199,6 +2235,26 @@
 </context>
 <context>
     <name>OverlayMenuPanel</name>
+    <message>
+        <source>Reading system volume…</source>
+        <translation>正在读取系统音量…</translation>
+    </message>
+    <message>
+        <source>System volume control unavailable</source>
+        <translation>无法调节系统音量</translation>
+    </message>
+    <message>
+        <source>Stream volume</source>
+        <translation>串流声音音量</translation>
+    </message>
+    <message>
+        <source>System volume</source>
+        <translation>系统音量</translation>
+    </message>
+    <message>
+        <source>Playback volume</source>
+        <translation>播放音量</translation>
+    </message>
     <message>
         <source>Overlay Menu</source>
         <translation>悬浮菜单</translation>
@@ -3063,6 +3119,10 @@
     <message>
         <source>Cancel</source>
         <translation>取消</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
     </message>
 </context>
 <context>

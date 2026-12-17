@@ -42,8 +42,7 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo, bool recaptureMouse
         // Force raise all keys to ensure they aren't stuck,
         // since we won't get their key up events.
         raiseAllKeys();
-        if (!Session::get()->m_ConnectionInterrupted &&
-            !Session::get()->m_SuppressConnectionErrorDialog) {
+        if (!Session::get()->m_ConnectionInterrupted && !Session::get()->isReconnecting()) {
             const bool captured = isCaptureActive();
             QString message =
                 captured
@@ -112,8 +111,7 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo, bool recaptureMouse
         } else {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                         "Cursor can only be shown in remote desktop mouse mode");
-            if (!Session::get()->m_ConnectionInterrupted &&
-                !Session::get()->m_SuppressConnectionErrorDialog) {
+            if (!Session::get()->m_ConnectionInterrupted && !Session::get()->isReconnecting()) {
                 Session::get()->showStreamingToast(
                     QCoreApplication::translate(
                         "MouseModeStatus", "Switch to absolute mouse mode to use a local cursor."),
@@ -212,8 +210,7 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo, bool recaptureMouse
 void SdlInputHandler::showMouseModeNotification(bool includeMouseMode, int cursorResult)
 {
     Session* session = Session::get();
-    if (session == nullptr || session->m_ConnectionInterrupted ||
-        session->m_SuppressConnectionErrorDialog) {
+    if (session == nullptr || session->m_ConnectionInterrupted || session->isReconnecting()) {
         return;
     }
 
@@ -270,8 +267,8 @@ bool SdlInputHandler::appendRelativeOverlayHint(QString& message)
 void SdlInputHandler::showRelativeOverlayHintIfNeeded()
 {
     Session* session = Session::get();
-    if (session == nullptr || session->m_ConnectionInterrupted ||
-        session->m_SuppressConnectionErrorDialog || !isCaptureActive()) {
+    if (session == nullptr || session->m_ConnectionInterrupted || session->isReconnecting() ||
+        !isCaptureActive()) {
         return;
     }
     QString message = MouseModeStatus::mouseMode(false);
@@ -283,8 +280,8 @@ void SdlInputHandler::showRelativeOverlayHintIfNeeded()
 void SdlInputHandler::requestHostCursorToggle()
 {
     Session* session = Session::get();
-    if (session == nullptr || session->m_ConnectionInterrupted ||
-        session->m_SuppressConnectionErrorDialog || !session->supportsSunshineCursorShortcut()) {
+    if (session == nullptr || session->m_ConnectionInterrupted || session->isReconnecting() ||
+        !session->supportsSunshineCursorShortcut()) {
         return;
     }
     const bool modifiersHeld = (SDL_GetModState() & (KMOD_CTRL | KMOD_ALT | KMOD_SHIFT)) != 0;
@@ -304,22 +301,46 @@ void SdlInputHandler::requestHostCursorToggle()
                                 result == KeyboardState::ShortcutResult::Queued ? 2000 : 4000);
 }
 
-bool SdlInputHandler::handleSpecialKeyCombo(SDL_Keycode key, SDL_Scancode scan, bool trigger)
+SdlInputHandler::KeyCombo
+SdlInputHandler::matchSpecialKeyCombo(SDL_Keycode key, SDL_Scancode scan) const
 {
-    // Prefer the printed key for Latin layouts and use the physical key as a fallback.
+    // Prefer the printed key for Latin layouts and fall back to the physical key.
     for (const auto& binding : m_SpecialKeyCombos) {
         if (binding.enabled && binding.keyCode == key) {
-            if (trigger) performSpecialKeyCombo(binding.keyCombo);
-            return true;
+            return binding.keyCombo;
         }
     }
-    for (const auto& binding : m_SpecialKeyCombos) {
-        if (binding.enabled && binding.scanCode == scan) {
-            if (trigger) performSpecialKeyCombo(binding.keyCombo);
-            return true;
+    if (scan != SDL_SCANCODE_UNKNOWN) {
+        for (const auto& binding : m_SpecialKeyCombos) {
+            if (binding.enabled && binding.scanCode == scan) {
+                return binding.keyCombo;
+            }
         }
     }
-    return false;
+    return KeyComboMax;
+}
+
+SdlInputHandler::KeyCombo
+SdlInputHandler::matchSpecialKeyCombo(const SDL_KeyboardEvent& event) const
+{
+    if (event.repeat || event.state != SDL_PRESSED ||
+        !(event.keysym.mod & KMOD_CTRL) || !(event.keysym.mod & KMOD_ALT) ||
+        !(event.keysym.mod & KMOD_SHIFT)) {
+        return KeyComboMax;
+    }
+    return matchSpecialKeyCombo(event.keysym.sym, event.keysym.scancode);
+}
+
+bool SdlInputHandler::handleSpecialKeyCombo(SDL_Keycode key, SDL_Scancode scan, bool trigger)
+{
+    const auto combo = matchSpecialKeyCombo(key, scan);
+    if (combo == KeyComboMax) {
+        return false;
+    }
+    if (trigger) {
+        performSpecialKeyCombo(combo);
+    }
+    return true;
 }
 
 void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
@@ -328,19 +349,12 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
     char modifiers;
     char flags;
     bool shouldNotConvertToScanCodeOnServer = false;
-
     if (event->repeat) {
-        // Ignore repeat key down events
-        SDL_assert(event->state == SDL_PRESSED);
         return;
     }
-
-    // Check for our special key combos
-    if ((event->state == SDL_PRESSED) &&
-            (event->keysym.mod & KMOD_CTRL) &&
-            (event->keysym.mod & KMOD_ALT) &&
-            (event->keysym.mod & KMOD_SHIFT) &&
-            handleSpecialKeyCombo(event->keysym.sym, event->keysym.scancode)) {
+    const auto combo = matchSpecialKeyCombo(*event);
+    if (combo != KeyComboMax) {
+        performSpecialKeyCombo(combo);
         return;
     }
 
@@ -655,8 +669,7 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         (event->keysym.mod & KMOD_CTRL) && (event->keysym.mod & KMOD_ALT) &&
         (event->keysym.mod & KMOD_SHIFT) && Session::get() != nullptr &&
         Session::get()->supportsSunshineCursorShortcut() &&
-        !Session::get()->m_ConnectionInterrupted &&
-        !Session::get()->m_SuppressConnectionErrorDialog) {
+        !Session::get()->m_ConnectionInterrupted && !Session::get()->isReconnecting()) {
         const QString message =
             rc == 0 ? QCoreApplication::translate("MouseModeStatus",
                                                   "Requested Sunshine video cursor toggle.")

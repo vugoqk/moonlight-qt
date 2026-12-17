@@ -18,6 +18,7 @@ public:
     getDefaultBitrate(int width, int height, int fps, bool yuv444);
 
     Q_INVOKABLE void save();
+    void savePlaybackVolume(int percent);
 
     void reload();
 
@@ -278,6 +279,8 @@ public:
     Q_PROPERTY(bool absoluteTouchMode MEMBER absoluteTouchMode NOTIFY absoluteTouchModeChanged)
     Q_PROPERTY(bool enableNativeTouchpad MEMBER enableNativeTouchpad NOTIFY enableNativeTouchpadChanged)
     Q_PROPERTY(DualSenseHapticsMode dualSenseHapticsMode MEMBER dualSenseHapticsMode NOTIFY dualSenseHapticsModeChanged)
+    Q_PROPERTY(int dualSenseBtHapticsGain MEMBER dualSenseBtHapticsGain NOTIFY
+                   dualSenseBtHapticsGainChanged)
     Q_PROPERTY(bool framePacing MEMBER framePacing NOTIFY framePacingChanged)
     Q_PROPERTY(bool videoEnhancement MEMBER videoEnhancement NOTIFY videoEnhancementChanged)
     Q_PROPERTY(bool streamResolutionScale MEMBER streamResolutionScale NOTIFY streamResolutionScaleChanged)
@@ -340,6 +343,10 @@ public:
     Q_PROPERTY(bool autoUpdateCheck MEMBER autoUpdateCheck NOTIFY autoUpdateCheckChanged)
     Q_PROPERTY(bool usbForwardingEnabled MEMBER usbForwardingEnabled NOTIFY usbForwardingEnabledChanged)
     Q_PROPERTY(QStringList usbForwardingBoundDevices READ usbForwardingBoundDevices WRITE setUsbForwardingBoundDevices NOTIFY usbForwardingBoundDevicesChanged)
+    // macOS only: when false, files copied on the host are not downloaded to
+    // this client. Text/image clipboard sync is unaffected.
+    Q_PROPERTY(bool fileClipboardSyncEnabled MEMBER fileClipboardSyncEnabled NOTIFY
+                   fileClipboardSyncChanged)
 
     Q_INVOKABLE bool retranslate();
 
@@ -379,6 +386,9 @@ public:
     bool absoluteTouchMode;
     bool enableNativeTouchpad;
     DualSenseHapticsMode dualSenseHapticsMode;
+    // Gain in percent (50-400) for physical haptics on a Bluetooth DualSense,
+    // applied when the PCM is reduced to the controller's 8-bit samples.
+    int dualSenseBtHapticsGain;
     bool framePacing;
     bool videoEnhancement;
     bool streamResolutionScale;
@@ -397,6 +407,7 @@ public:
     bool swapMouseButtons;
     bool swapWinAltKeys;
     bool muteOnFocusLoss;
+    int playbackVolume;
     bool backgroundGamepad;
     bool enableGamepadUiNavigation;
     GamepadQuitCombo gamepadQuitCombo;
@@ -432,6 +443,7 @@ public:
     OverlayMenuPosition overlayMenuPosition;
     bool autoUpdateCheck;
     bool usbForwardingEnabled;
+    bool fileClipboardSyncEnabled;
     RendererSelection rendererSelection;
 
 signals:
@@ -454,6 +466,7 @@ signals:
     void absoluteTouchModeChanged();
     void enableNativeTouchpadChanged();
     void dualSenseHapticsModeChanged();
+    void dualSenseBtHapticsGainChanged();
     void audioConfigChanged();
     void videoCodecConfigChanged();
     void recommendedBitrateChanged();
@@ -504,6 +517,7 @@ signals:
     void autoUpdateCheckChanged();
     void usbForwardingEnabledChanged();
     void usbForwardingBoundDevicesChanged();
+    void fileClipboardSyncChanged();
     void rendererSelectionChanged();
 
 private:

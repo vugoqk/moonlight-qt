@@ -40,6 +40,7 @@
 #define SER_POINTERREGIONLOCK "pointerregionlock"
 #define SER_NATIVETOUCHPAD "nativeTouchpad"
 #define SER_DUALSENSEHAPTICSMODE "dualSenseHapticsMode"
+#define SER_DUALSENSEBTHAPTICSGAIN "dualSenseBtHapticsGain"
 #define SER_STARTWINDOWED "startwindowed"
 #define SER_FRAMEPACING "framepacing"
 #define SER_VIDEOENHANCEMENT "videoenhancement"
@@ -87,6 +88,7 @@
 #define SER_AUTOUPDATECHECK "autoupdatecheck"
 #define SER_USBFORWARDING "usbforwarding"
 #define SER_USBFORWARDINGBOUND "usbforwardingbound"
+#define SER_FILECLIPBOARDSYNC "fileClipboardSync"
 #define SER_RENDERER "renderer"
 #define SER_BACKGROUNDSOURCE "backgroundsource"
 #define SER_BACKGROUNDIMAGEAPI "backgroundimageapi"
@@ -343,6 +345,8 @@ void StreamingPreferences::reload()
         dualSenseHapticsMode = DSHM_EMULATED;
     }
 #endif
+    dualSenseBtHapticsGain =
+        qBound(50, settings.value(SER_DUALSENSEBTHAPTICSGAIN, 200).toInt(), 400);
     framePacing = settings.value(SER_FRAMEPACING, false).toBool();
     videoEnhancement = settings.value(SER_VIDEOENHANCEMENT, false).toBool();
     enableMicrophone = settings.value(SER_MICROPHONE, false).toBool();
@@ -350,6 +354,9 @@ void StreamingPreferences::reload()
     autoUpdateCheck = settings.value(SER_AUTOUPDATECHECK, true).toBool();
     usbForwardingEnabled = settings.value(SER_USBFORWARDING, false).toBool();
     m_UsbForwardingBoundDevices = settings.value(SER_USBFORWARDINGBOUND, QStringList()).toStringList();
+    // macOS-only in the UI; the flag only gates the macOS host->client file
+    // download path, so other platforms simply keep the default.
+    fileClipboardSyncEnabled = settings.value(SER_FILECLIPBOARDSYNC, true).toBool();
 
     streamResolutionScale = settings.value(SER_STREAMRESOLUTIONSCALE, false).toBool();
     streamResolutionScaleRatio = settings.value(SER_STREAMRESOLUTIONSCALERATIO, 100).toInt();
@@ -369,6 +376,7 @@ void StreamingPreferences::reload()
     swapMouseButtons = settings.value(SER_SWAPMOUSEBUTTONS, false).toBool();
     swapWinAltKeys = settings.value(SER_SWAPWINALTKEYS, false).toBool();
     muteOnFocusLoss = settings.value(SER_MUTEONFOCUSLOSS, false).toBool();
+    playbackVolume = qBound(0, settings.value("playbackVolume", 100).toInt(), 100);
     backgroundGamepad = settings.value(SER_BACKGROUNDGAMEPAD, false).toBool();
     m_PersistedGamepadUiNavigation = settings.value(SER_GAMEPADUINAVIGATION, true).toBool();
     enableGamepadUiNavigation = m_HasGamepadUiNavigationLaunchOverride
@@ -835,6 +843,16 @@ void StreamingPreferences::setGamepadUiNavigationEnabled(bool enabled)
     emit enableGamepadUiNavigationChanged();
 }
 
+void StreamingPreferences::savePlaybackVolume(int percent)
+{
+    percent = qBound(0, percent, 100);
+    if (percent != playbackVolume) {
+        playbackVolume = percent;
+        // A stream may have temporary CLI overrides; persist only this setting.
+        QSettings().setValue(QStringLiteral("playbackVolume"), percent);
+    }
+}
+
 void StreamingPreferences::save()
 {
     QSettings settings;
@@ -865,6 +883,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_ABSTOUCHMODE, absoluteTouchMode);
     settings.setValue(SER_NATIVETOUCHPAD, enableNativeTouchpad);
     settings.setValue(SER_DUALSENSEHAPTICSMODE, dualSenseHapticsMode);
+    settings.setValue(SER_DUALSENSEBTHAPTICSGAIN, dualSenseBtHapticsGain);
     settings.setValue(SER_FRAMEPACING, framePacing);
     settings.setValue(SER_VIDEOENHANCEMENT, videoEnhancement);
     settings.setValue(SER_STREAMRESOLUTIONSCALE, streamResolutionScale);
@@ -925,6 +944,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_AUTOUPDATECHECK, autoUpdateCheck);
     settings.setValue(SER_USBFORWARDING, usbForwardingEnabled);
     settings.setValue(SER_USBFORWARDINGBOUND, m_UsbForwardingBoundDevices);
+    settings.setValue(SER_FILECLIPBOARDSYNC, fileClipboardSyncEnabled);
 }
 
 StreamingPreferences::VideoCodecConfig StreamingPreferences::legacyVideoCodecConfig() const

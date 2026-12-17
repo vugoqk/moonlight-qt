@@ -118,6 +118,8 @@ public:
     }
 };
 
+class ReconnectBudget;
+
 class Session : public QObject
 {
     Q_OBJECT
@@ -203,7 +205,7 @@ private:
 
     void exec();
 
-    bool startConnectionAsync();
+    bool startConnectionAsync(const ReconnectBudget* budget);
 
     // Attempt to silently re-establish a streaming session after an
     // unexpected network interruption. Returns true if streaming resumed.
@@ -246,6 +248,7 @@ private:
     bool isStreamingWindowMinimized() const;
     void syncQtOverlayWindowsWithSdlWindowState();
     QRect qtOverlayParentGeometry() const;
+    QRect qtOverlayButtonBounds() const;
     QPoint qtOverlayPositionForSdlPoint(int x, int y) const;
 #ifdef HAS_QT_SDL_WAYLAND_BRIDGE
     void syncWaylandSdlWindowState();
@@ -365,7 +368,7 @@ private:
     void stopMicrophone();
 
     int negotiatedBitrateKbps() const;
-    void startSunshineAbr();
+    void startSunshineAbr(const ReconnectBudget* budget);
     void stopSunshineAbr();
     void sendSunshineAbrFeedback();
     void startFileMappingUxProbe();
@@ -400,7 +403,8 @@ private:
     IVideoDecoder* m_VideoDecoder;
     SDL_mutex* m_DecoderLock;
     bool m_AudioDisabled;
-    bool m_AudioMuted;
+    std::atomic_bool m_AudioMuted;
+    std::atomic_int m_PlaybackVolume;
     Uint32 m_FullScreenFlag;
     QQuickWindow* m_QtWindow;
     QWindow* m_WaylandStreamWindow;
@@ -411,12 +415,19 @@ private:
     int m_MouseEmulationRefCount;
     int m_FlushingWindowEventsRef;
     QStringList m_LaunchWarnings;
-    bool m_ShouldExit;
-    std::atomic<bool> m_UserRequestedDisconnect {false};
+    std::atomic_bool m_ShouldExit;
+    std::atomic_bool m_UserRequestedDisconnect {false};
 
     // Graceful reconnect state
-    bool m_ConnectionInterrupted;        // set by clConnectionTerminated for recoverable errors
-    bool m_SuppressConnectionErrorDialog; // suppress error dialogs during reconnect attempts
+    std::atomic_bool m_ConnectionInterrupted;
+    enum class ReconnectState
+    {
+        Inactive,
+        Attempt,
+        Terminated
+    };
+    std::atomic<ReconnectState> m_ReconnectState{ ReconnectState::Inactive };
+    bool isReconnecting() const { return m_ReconnectState.load() != ReconnectState::Inactive; }
     // True after the first decode unit of the current connection. Set on the
     // decoder thread (push or pull renderer), read on the connection thread.
     std::atomic<bool> m_HasReceivedVideo;

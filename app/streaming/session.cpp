@@ -1,3 +1,4 @@
+#include "audio/systemvolume.h"
 #include "session.h"
 #include "videocallbacks.h"
 #include "clipboardhelperclient.h"
@@ -17,6 +18,7 @@
 #endif
 #include "backend/richpresencemanager.h"
 #include "backend/nvhttp.h"
+#include "backend/reconnectbudget.h"
 #include "backend/identitymanager.h"
 #include "backend/usbforwardingbackend.h"
 #include "backend/usbforwardingenvironment.h"
@@ -24,6 +26,7 @@
 #include "gui/windowsdisplaygeometry.h"
 
 #include <Limelight.h>
+#include <DynamicHdr.h>
 #include "SDL_compat.h"
 #include "utils.h"
 #include <QCoreApplication>
@@ -51,6 +54,7 @@
 #define ICON_SIZE 32
 #include <windows.h>
 #include "streamwindowtabs.h"
+#include <SDL_syswm.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 #else
@@ -80,6 +84,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QThreadPool>
+#include <QSet>
 #include <QRunnable>
 #include <QReadLocker>
 #include <QSvgRenderer>
@@ -586,17 +591,15 @@ void Session::clStageStarting(int stage)
 
 void Session::clStageFailed(int stage, int errorCode)
 {
+    if (s_ActiveSession->isReconnecting()) {
+        return;
+    }
     // Perform the port test now, while we're on the async connection thread and not blocking the UI.
     unsigned int portFlags = LiGetPortFlagsFromStage(stage);
     s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
 
     char failingPorts[128];
     LiStringifyPortFlags(portFlags, ", ", failingPorts, sizeof(failingPorts));
-
-    // Suppress the failure popup while we're silently retrying a reconnect
-    if (s_ActiveSession->m_SuppressConnectionErrorDialog) {
-        return;
-    }
 
     emit s_ActiveSession->stageFailed(QString::fromLocal8Bit(LiGetStageName(stage)), errorCode, QString(failingPorts));
 }
@@ -607,8 +610,12 @@ void Session::clConnectionTerminated(int errorCode)
         return;
     }
 
-    unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
-    s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+    auto expected = ReconnectState::Attempt;
+    if (s_ActiveSession->m_ReconnectState.compare_exchange_strong(expected, ReconnectState::Terminated) ||
+        expected == ReconnectState::Terminated) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Reconnect attempt terminated: %d", errorCode);
+        return;
+    }
 
     // Decide whether this looks like a transient network interruption that we
     // should try to silently reconnect from, rather than tearing down the
@@ -646,6 +653,8 @@ void Session::clConnectionTerminated(int errorCode)
 
     }
     else {
+        const auto portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
+        s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
         s_ActiveSession->displayTerminationError(errorCode);
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Connection terminated: %d", errorCode);
     }
@@ -1270,16 +1279,30 @@ Session::getDecoderAvailability(SDL_Window* window, StreamingPreferences::VideoD
 bool Session::populateDecoderProperties(SDL_Window* window)
 {
     IVideoDecoder* decoder;
+    const int videoFormat = m_SupportedVideoFormats.first();
 
     // NB: We pass the real renderer selection rather than RS_PROBE_ONLY
     // here because this is operating on the real streaming window, and
     // instantiating Metal or AVSBDL renderers can interfere with MoltenVK's
     // attempt to change the window's colorspace, causing washed out colors.
     if (!chooseDecoder(m_Preferences->videoDecoderSelection, m_Preferences->rendererSelection,
-                       window, m_SupportedVideoFormats.first(), m_StreamConfig.width,
+                       window, videoFormat, m_StreamConfig.width,
                        m_StreamConfig.height, m_StreamConfig.fps, false, false, false, false, true,
                        decoder, m_StreamConfig.hdrMode)) {
         return false;
+    }
+
+    if (m_StreamConfig.hdrMode != 0) {
+        const bool hdr10Plus = m_StreamConfig.hdrMode == StreamingPreferences::HDR_PQ &&
+                               (videoFormat & VIDEO_FORMAT_MASK_10BIT) &&
+                               (videoFormat & (VIDEO_FORMAT_MASK_H265 | VIDEO_FORMAT_MASK_AV1)) &&
+                               decoder->supportsHdr10Plus();
+        m_StreamConfig.dynamicHdrCaps = hdr10Plus ? DYNAMIC_HDR_CAPS_HDR10_PLUS : 0;
+        // The SDP writer omits an all-zero report with the automatic preference.
+        // Send the base-HDR preference when the selected renderer has no support.
+        constexpr int automatic = 0;
+        constexpr int baseHdrOnly = 3;
+        m_StreamConfig.dynamicHdrPreference = hdr10Plus ? automatic : baseHdrOnly;
     }
 
     m_VideoCallbacks.capabilities = decoder->getDecoderCapabilities();
@@ -1325,12 +1348,13 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences* prefere
                      !WMUtils::isRunningDesktopEnvironment()),
       m_Computer(computer), m_App(app), m_LaunchDisplayName(std::move(launchDisplayName)),
       m_LaunchUseVdd(launchUseVdd), m_Window(nullptr), m_VideoDecoder(nullptr),
-      m_DecoderLock(SDL_CreateMutex()), m_AudioMuted(false), m_QtWindow(nullptr),
+      m_DecoderLock(SDL_CreateMutex()), m_AudioMuted(false),
+      m_PlaybackVolume(m_Preferences->playbackVolume), m_QtWindow(nullptr),
       m_WaylandStreamWindow(nullptr), m_WaylandOverlayShortcutPressed(false),
       m_UnexpectedTermination(true), // Failure prior to streaming is unexpected
       m_InputHandler(nullptr), m_MouseEmulationRefCount(0), m_FlushingWindowEventsRef(0),
-      m_ShouldExit(false), m_ConnectionInterrupted(false), m_SuppressConnectionErrorDialog(false),
-      m_HasReceivedVideo(false), m_LastTerminationErrorCode(0), m_AsyncConnectionSuccess(false),
+      m_ShouldExit(false), m_ConnectionInterrupted(false), m_HasReceivedVideo(false),
+      m_LastTerminationErrorCode(0), m_AsyncConnectionSuccess(false),
       m_LastClientSdrWhiteNits(0.0f), m_PortTestResults(0), m_OpusDecoder(nullptr),
       m_AudioRenderer(nullptr), m_DualSenseHapticsRenderer(nullptr), m_AudioSampleCount(0),
       m_DropAudioEndTime(0), m_MenuPanel(nullptr), m_DeferCaptureRestore(false),
@@ -2007,8 +2031,8 @@ bool Session::initialize(QQuickWindow* qtWindow)
                           true, pyrowaveDecoder, m_StreamConfig.hdrMode)) {
             delete pyrowaveDecoder;
             m_SupportedVideoFormats.prepend(VIDEO_FORMAT_PYROWAVE);
-            // Leave dynamic HDR opt-in fields at their defaults. This decoder
-            // consumes the base HDR signal, not frame-bound dynamic metadata.
+            // This decoder only consumes the base HDR signal. The decoder
+            // probe below reports that preference for HDR sessions.
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                         "PyroWave support detected; advertising experimental format");
         } else {
@@ -2404,9 +2428,15 @@ bool Session::validateLaunch(SDL_Window* testWindow)
 #ifdef HAVE_PHYSICAL_DS5_HAPTICS
     if (m_Preferences->dualSenseHapticsMode == StreamingPreferences::DSHM_PHYSICAL) {
         if (!DualSenseHapticsRenderer::isAvailable()) {
+#ifdef Q_OS_WIN32
+            emitLaunchWarning(tr(
+                "Physical DualSense haptics was selected, but no DualSense was found yet, neither "
+                "over USB nor over Bluetooth. Moonlight will keep checking during this stream."));
+#else
             emitLaunchWarning(tr(
                 "Physical DualSense haptics was selected, but no active USB DualSense four-channel "
                 "audio endpoint was found yet. Moonlight will keep checking during this stream."));
+#endif
         }
     }
 #endif
@@ -2874,8 +2904,14 @@ bool Session::usesQtWaylandStreamWindow() const
 
 void Session::minimizeStreamingWindow()
 {
+    // Hide the floating overlay before asynchronous minimize notifications arrive.
+    if (m_MenuButton) {
+        m_MenuButton->hideButton();
+    }
 #ifdef Q_OS_WIN32
-    if (minimizeStreamWindowFrame(m_Window)) return;
+    if (minimizeStreamWindowFrame(m_Window)) {
+        return;
+    }
 #elif defined(Q_OS_DARWIN)
     // A full-screen Space belongs to the carrier. Remove it before minimizing its SDL child.
     m_MacNotchSpace.reset();
@@ -2898,6 +2934,19 @@ QRect Session::qtOverlayParentGeometry() const
     return qtOverlayGeometryForSdlWindow(m_Window);
 }
 
+QRect Session::qtOverlayButtonBounds() const
+{
+    const QRect window = qtOverlayParentGeometry();
+    if (!window.isValid() || !m_InputHandler || !isStreamingWindowFullscreen()) {
+        return window;
+    }
+
+    // In fullscreen the absolute pointer can be confined to the video, while
+    // the Qt window also includes the letterbox or pillarbox bars.
+    const SDL_Rect video = m_InputHandler->getVideoRegion(window.width(), window.height());
+    return QRect(window.x() + video.x, window.y() + video.y, video.w, video.h);
+}
+
 QPoint Session::qtOverlayPositionForSdlPoint(int x, int y) const
 {
     const QRect parentRect = qtOverlayParentGeometry();
@@ -2905,17 +2954,12 @@ QPoint Session::qtOverlayPositionForSdlPoint(int x, int y) const
         return QCursor::pos();
     }
 
-#ifdef Q_OS_WIN32
-    if (streamWindowHasFrame(m_Window)) {
-        int width = 0, height = 0;
-        SDL_GetWindowSize(m_Window, &width, &height);
-        if (width > 0 && height > 0) {
-            x = qRound(qreal(x) * parentRect.width() / width);
-            y = qRound(qreal(y) * parentRect.height() / height);
-        }
+    if (!m_WaylandStreamWindow) {
+        int w, h;
+        SDL_GetWindowSize(m_Window, &w, &h);
+        return OverlayButtonPlacement::mapWindowPoint(QPoint(x, y), QSize(w, h), parentRect);
     }
-#endif
-    return QPoint(parentRect.x() + x, parentRect.y() + y);
+    return parentRect.topLeft() + QPoint(x, y);
 }
 
 #ifdef HAS_QT_SDL_WAYLAND_BRIDGE
@@ -3128,8 +3172,20 @@ bool Session::isStreamingWindowVisible() const
     if (streamWindowHasFrame(m_Window)) return !streamWindowFrameHidden(m_Window);
 #endif
     Uint32 windowFlags = SDL_GetWindowFlags(m_Window);
-    return (windowFlags & SDL_WINDOW_SHOWN) &&
-           !(windowFlags & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED));
+    if (!(windowFlags & SDL_WINDOW_SHOWN) ||
+        (windowFlags & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))) {
+        return false;
+    }
+#ifdef Q_OS_WIN32
+    // A menu-close callback can run before SDL has consumed the native
+    // minimize event. Do not show the overlay again during that interval.
+    SDL_SysWMinfo info{};
+    SDL_VERSION(&info.version);
+    if (SDL_GetWindowWMInfo(m_Window, &info) && info.subsystem == SDL_SYSWM_WINDOWS) {
+        return IsWindowVisible(info.info.win.window) && !IsIconic(info.info.win.window);
+    }
+#endif
+    return true;
 }
 
 bool Session::isStreamingWindowFocused() const
@@ -3191,18 +3247,20 @@ void Session::syncQtOverlayWindowsWithSdlWindowState()
 
 #ifdef Q_OS_WIN32
     if (streamWindowHasFrame(m_Window) && !isStreamingWindowFullscreen()) {
-        if (m_MenuButton->isButtonVisible()) m_MenuButton->hideButton();
+        if (m_MenuButton->isButtonVisible()) {
+            m_MenuButton->hideButton();
+        }
         return;
     }
 #endif
 
-    if (m_Preferences->overlayMenuPosition != StreamingPreferences::OMP_BUTTON ||
+    if (!m_VideoDecoder || m_Preferences->overlayMenuPosition != StreamingPreferences::OMP_BUTTON ||
         (m_MenuPanel && (m_MenuPanel->isMenuVisible() || m_MenuPanel->isClosing()))) {
         m_MenuButton->hideButton();
         return;
     }
 
-    const QRect parentRect = qtOverlayParentGeometry();
+    const QRect parentRect = qtOverlayButtonBounds();
     if (parentRect.isValid()) {
         m_MenuButton->showButton(parentRect.x(), parentRect.y(),
                                  parentRect.width(), parentRect.height());
@@ -3213,7 +3271,7 @@ void Session::dispatchQtMenuAction(OverlayMenuPanel::MenuAction action)
 {
     // Reconnect pumps Qt events while the control stream is being replaced.
     // Avoid sending mouse actions or replacing the reconnect notification.
-    if ((m_ConnectionInterrupted || m_SuppressConnectionErrorDialog) &&
+    if ((m_ConnectionInterrupted || isReconnecting()) &&
         (action == OverlayMenuPanel::MenuAction::ToggleMouseMode ||
          action == OverlayMenuPanel::MenuAction::ToggleCursorHide ||
          action == OverlayMenuPanel::MenuAction::ToggleHostCursor ||
@@ -3660,7 +3718,7 @@ int Session::negotiatedBitrateKbps() const
                : m_StreamConfig.bitrate;
 }
 
-void Session::startSunshineAbr()
+void Session::startSunshineAbr(const ReconnectBudget* budget)
 {
     m_SunshineAbrEnabled = false;
 
@@ -3672,6 +3730,7 @@ void Session::startSunshineAbr()
         NvHTTP http(m_Computer);
 
         int hostMaxBitrate = 0;
+        http.setReconnectBudget(budget);
         if (!http.getAbrCapabilities(&hostMaxBitrate)) {
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                         "Host does not advertise Sunshine ABR support");
@@ -4188,19 +4247,19 @@ void Session::handleSdlUserEvent(const SDL_UserEvent& event)
 class AsyncConnectionStartThread : public QThread
 {
 public:
-    AsyncConnectionStartThread(Session* session) :
-        QThread(nullptr),
-        m_Session(session)
+    AsyncConnectionStartThread(Session* session, const ReconnectBudget* budget = nullptr)
+        : QThread(nullptr), m_Session(session), m_Budget(budget)
     {
         setObjectName("Async Conn Start");
     }
 
     void run() override
     {
-        m_Session->m_AsyncConnectionSuccess = m_Session->startConnectionAsync();
+        m_Session->m_AsyncConnectionSuccess = m_Session->startConnectionAsync(m_Budget);
     }
 
     Session* m_Session;
+    const ReconnectBudget* m_Budget;
 };
 
 bool Session::tryReconnect()
@@ -4208,6 +4267,7 @@ bool Session::tryReconnect()
 #ifdef Q_OS_WIN32
     updateStreamWindowTabSession(m_Window, {}, {});
 #endif
+    ReconnectBudget budget(60000);
     // Drop any forwarded USB device so the reconnect starts from a clean state.
     teardownUsbTunnel();
 
@@ -4237,13 +4297,10 @@ bool Session::tryReconnect()
         m_DualSenseHapticsRenderer->reset();
     }
 
-    // Total time budget for reconnect attempts before giving up
-    const Uint32 graceMs = 60 * 1000;
-    const Uint32 startTicks = SDL_GetTicks();
     int backoffMs = 1000;
 
     // Suppress connection error dialogs during silent retries
-    m_SuppressConnectionErrorDialog = true;
+    m_ReconnectState = ReconnectState::Attempt;
 
     bool reconnected = false;
     bool cancelled = m_UserRequestedDisconnect;
@@ -4259,6 +4316,14 @@ bool Session::tryReconnect()
         }
         if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_ESCAPE) {
             return true;
+        }
+        if (ev.type == SDL_KEYDOWN && m_InputHandler) {
+            const auto combo = m_InputHandler->matchSpecialKeyCombo(ev.key);
+            if (combo == SdlInputHandler::KeyComboQuitAndExit) {
+                m_ShouldExit = true;
+                return true;
+            }
+            return combo == SdlInputHandler::KeyComboQuit;
         }
         return false;
     };
@@ -4291,9 +4356,9 @@ bool Session::tryReconnect()
         processQtOverlayEvents();
     };
 
-    while (!cancelled && SDL_GetTicks() - startTicks < graceMs) {
+    while (!cancelled && !budget.stopped()) {
         // Update the on-screen indicator (re-shown each attempt so it stays up)
-        Uint32 remainingMs = graceMs - (SDL_GetTicks() - startTicks);
+        const auto remainingMs = budget.remainingMs();
         showStreamingToast(tr("Connection interrupted. Reconnecting... (%1s)")
                                .arg((remainingMs + 999) / 1000),
                            2500);
@@ -4302,7 +4367,8 @@ bool Session::tryReconnect()
         m_AsyncConnectionSuccess = false;
         m_HasReceivedVideo = false;
         updateDualSenseHapticsControllerTarget();
-        AsyncConnectionStartThread thread(this);
+        m_ReconnectState = ReconnectState::Attempt;
+        AsyncConnectionStartThread thread(this, &budget);
         thread.start();
 
         while (thread.isRunning()) {
@@ -4310,9 +4376,10 @@ bool Session::tryReconnect()
             while (SDL_PollEvent(&ev)) {
                 if (handleReconnectEvent(ev)) {
                     cancelled = true;
+                    budget.cancel();
                 }
             }
-            if (cancelled) {
+            if (budget.stopped()) {
                 // Abort the in-progress connection attempt
                 LiInterruptConnection();
             }
@@ -4321,11 +4388,9 @@ bool Session::tryReconnect()
         }
         thread.wait();
 
-        if (cancelled) {
-            break;
-        }
-
-        if (m_AsyncConnectionSuccess) {
+        auto expected = ReconnectState::Attempt;
+        if (!budget.stopped() && m_AsyncConnectionSuccess &&
+            m_ReconnectState.compare_exchange_strong(expected, ReconnectState::Inactive)) {
             reconnected = true;
             if (m_ClipboardHelper != nullptr) {
                 m_ClipboardHelper->updateHostContext();
@@ -4351,9 +4416,8 @@ bool Session::tryReconnect()
             m_DualSenseHapticsRenderer->reset();
         }
 
-        Uint32 backoffUntil = SDL_GetTicks() + backoffMs;
-        while (SDL_GetTicks() < backoffUntil &&
-               SDL_GetTicks() - startTicks < graceMs) {
+        QDeadlineTimer backoff(backoffMs);
+        while (!backoff.hasExpired() && !budget.stopped()) {
             SDL_Event ev;
             while (SDL_PollEvent(&ev)) {
                 if (handleReconnectEvent(ev)) {
@@ -4371,8 +4435,6 @@ bool Session::tryReconnect()
         // Exponential backoff, capped at 8 seconds
         backoffMs = (backoffMs * 2 > 8000) ? 8000 : backoffMs * 2;
     }
-
-    m_SuppressConnectionErrorDialog = false;
 
     if (reconnected) {
 #ifdef Q_OS_WIN32
@@ -4396,10 +4458,17 @@ bool Session::tryReconnect()
         return true;
     }
 
+    m_ReconnectState = ReconnectState::Inactive;
+    // Never send the legacy app-quit command after a failed reconnect.
+    m_UnexpectedTermination = true;
     if (cancelled) {
-        // Cancelling a retry ends the stream without closing the application.
         m_UserRequestedDisconnect = true;
-        m_UnexpectedTermination = false;
+    }
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Reconnect ended: %s",
+                m_UserRequestedDisconnect ? "user cancelled" : "deadline expired");
+    if (!m_UserRequestedDisconnect && !m_ShouldExit) {
+        displayTerminationError(m_LastTerminationErrorCode);
     }
 
     return false;
@@ -4513,7 +4582,7 @@ void prepareServerInformation(const HostConnectionInfoSnapshot& snapshot,
 } // namespace
 
 // Called in a non-main thread
-bool Session::startConnectionAsync()
+bool Session::startConnectionAsync(const ReconnectBudget* budget)
 {
     // The UI should have ensured the old game was already quit
     // if we decide to stream a different game.
@@ -4593,6 +4662,7 @@ bool Session::startConnectionAsync()
 
     try {
         NvHTTP http(m_Computer);
+        http.setReconnectBudget(budget);
         RemoteStreamConfig remoteStreamConfig(
             m_Preferences->remoteResolution,
             m_Preferences->remoteResolutionWidth,
@@ -4658,18 +4728,21 @@ bool Session::startConnectionAsync()
                         qPrintable(e.toQString()));
         }
     } catch (const GfeHttpResponseException& e) {
-        if (!m_SuppressConnectionErrorDialog) {
+        if (!budget) {
             emit displayLaunchError(tr("Host returned error: %1").arg(e.toQString()));
         }
         return false;
     } catch (const QtNetworkReplyException& e) {
-        if (!m_SuppressConnectionErrorDialog) {
+        if (!budget) {
             emit displayLaunchError(e.toQString());
         }
         return false;
     }
 
     PreparedServerInformation preparedHostInfo;
+    if (budget && budget->stopped()) {
+        return false;
+    }
     prepareServerInformation(hostConnectionInfo, rtspSessionUrl, &preparedHostInfo);
 
     if (m_Preferences->packetSize != 0) {
@@ -4743,6 +4816,9 @@ bool Session::startConnectionAsync()
         audioCallbacks = nullptr;
     }
 #endif
+    if (budget && budget->stopped()) {
+        return false;
+    }
     int err = LiStartConnection(&preparedHostInfo.info, &m_StreamConfig, &k_ConnCallbacks,
                                 &m_VideoCallbacks, audioCallbacks,
                                 NULL, 0, NULL, 0);
@@ -4765,7 +4841,7 @@ bool Session::startConnectionAsync()
 
     emit connectionStarted();
     m_AbrCurrentBitrateKbps->store(negotiatedBitrateKbps());
-    startSunshineAbr();
+    startSunshineAbr(budget);
     startFileMappingUxProbe();
     startFileMappingSmokeProbe();
     if (m_Preferences->enableMicrophone) {
@@ -4840,6 +4916,7 @@ void Session::start()
         LiSetDs5OutputExtensionCallback(Session::clDs5OutputExtension);
         LiSetDs5PadAudioOffer(LI_DS5_PAD_AUDIO_PCM);
 #endif
+        DualSenseHapticsRenderer::setBluetoothGain(m_Preferences->dualSenseBtHapticsGain / 100.0f);
         if (m_DualSenseHapticsRenderer == nullptr) {
             m_DualSenseHapticsRenderer =
                 new DualSenseHapticsRenderer(DualSenseHapticsRenderer::Mode::Physical);
@@ -5423,6 +5500,10 @@ void Session::exec()
                                                     ? OverlayWindowMode::WaylandSubsurface
                                                     : OverlayWindowMode::Detached;
     m_MenuPanel = new OverlayMenuPanel(m_WaylandStreamWindow, overlayWindowMode);
+    SystemVolume::attach(m_MenuPanel);
+    m_MenuPanel->setPlaybackVolume(m_PlaybackVolume.load(std::memory_order_relaxed));
+    connect(m_MenuPanel, &OverlayMenuPanel::playbackVolumeChanged, this,
+            [this](int volume) { m_PlaybackVolume.store(volume, std::memory_order_relaxed); });
     m_MenuButton = nullptr;
     m_Toast = new OverlayToast(m_WaylandStreamWindow, overlayWindowMode);
 #ifdef MOONLIGHT_ENABLE_FUNCTION_TESTS
@@ -5457,6 +5538,7 @@ void Session::exec()
     });
     updateRemoteUsbMenuState();
     m_MenuPanel->setCloseCallback([this]() {
+        m_Preferences->savePlaybackVolume(m_PlaybackVolume.load(std::memory_order_relaxed));
         // Record close timestamp for edge-trigger debounce
         m_MenuCloseTicks = SDL_GetTicks();
 
@@ -5504,18 +5586,8 @@ void Session::exec()
         showQtOverlayMenu(globalPosition, closeWhenPointerOutside);
     });
 
-    if (m_Preferences->overlayMenuPosition == StreamingPreferences::OMP_BUTTON
-#ifdef Q_OS_WIN32
-            && (!streamWindowHasFrame(m_Window) || isStreamingWindowFullscreen()) && isStreamingWindowVisible()
-#endif
-    ) {
-        // Show button at initial position
-        const QRect parentRect = qtOverlayParentGeometry();
-        if (parentRect.isValid()) {
-            m_MenuButton->showButton(parentRect.x(), parentRect.y(),
-                                     parentRect.width(), parentRect.height());
-        }
-    }
+    // The first renderer determines whether the video is stretched. Place the
+    // button once input and rendering agree on the visible video region.
 
     // Switch to async logging mode when we enter the SDL loop
     StreamUtils::enterAsyncLoggingMode();
@@ -5652,6 +5724,7 @@ void Session::exec()
         }
     };
 
+    QSet<SDL_Keycode> menuKeysDown;
     SDL_Event event;
     for (;;) {
         hideGuiWindowWhenSettled(false);
@@ -5759,13 +5832,6 @@ void Session::exec()
                 if (tryReconnect()) {
                     // Streaming resumed; keep running the event loop
                     continue;
-                }
-
-                // Reconnect gave up or was cancelled. Show the original
-                // termination error (unless the user asked to quit) and
-                // fall through to cleanup.
-                if (!m_UserRequestedDisconnect) {
-                    displayTerminationError(m_LastTerminationErrorCode);
                 }
             }
             goto DispatchDeferredCleanup;
@@ -6032,6 +6098,7 @@ void Session::exec()
             m_InputHandler->updatePointerRegionLock();
 
             SDL_UnlockMutex(m_DecoderLock);
+            syncQtOverlayWindowsWithSdlWindowState();
 #ifdef HAVE_PYROWAVE
             // The negotiated format can change after reconnecting. Report it
             // only after the decoder is ready and only when it changes.
@@ -6055,15 +6122,64 @@ void Session::exec()
         case SDL_KEYUP:
         case SDL_KEYDOWN: {
             presence.runCallbacks();
-            // Escape follows the same back/close rule as the controller. Swallow
-            // both halves of the key press so it cannot reach the remote app.
-            if (m_MenuPanel && (m_MenuPanel->isMenuVisible() || m_MenuPanel->isClosing()) &&
-                event.key.keysym.sym == SDLK_ESCAPE) {
-                if (event.type == SDL_KEYUP && m_MenuPanel->isMenuVisible()) {
-                    m_MenuPanel->gamepadBack();
-                }
+            const SDL_Keycode key = event.key.keysym.sym;
+            if (event.type == SDL_KEYDOWN && !event.key.repeat) {
+                // A focus change can discard the release of an earlier press.
+                menuKeysDown.remove(key);
+            }
+            if (event.type == SDL_KEYUP && menuKeysDown.remove(key)) {
                 break;
             }
+            if (event.type == SDL_KEYDOWN && event.key.repeat && menuKeysDown.contains(key) &&
+                !m_MenuPanel->isMenuVisible()) {
+                break;
+            }
+            const bool menuVisible =
+                m_MenuPanel && (m_MenuPanel->isMenuVisible() || m_MenuPanel->isClosing());
+
+            // Keyboard navigation belongs to the overlay while it is open.
+            // Consume both halves of each key so a release cannot reach the
+            // remote application after the menu closes.
+            if (menuVisible && event.type == SDL_KEYDOWN &&
+                (!event.key.repeat || menuKeysDown.contains(key))) {
+                const bool navigationKey = key == SDLK_UP || key == SDLK_DOWN || key == SDLK_LEFT ||
+                                           key == SDLK_RIGHT || key == SDLK_RETURN ||
+                                           key == SDLK_KP_ENTER || key == SDLK_ESCAPE ||
+                                           key == SDLK_BACKSPACE;
+                if (navigationKey) {
+                    menuKeysDown.insert(key);
+                    const bool repeatable =
+                        key == SDLK_UP || key == SDLK_DOWN || key == SDLK_LEFT || key == SDLK_RIGHT;
+                    if (m_MenuPanel->isMenuVisible() && (event.key.repeat == 0 || repeatable)) {
+                        switch (key) {
+                        case SDLK_UP:
+                            m_MenuPanel->gamepadMoveUp();
+                            break;
+                        case SDLK_DOWN:
+                            m_MenuPanel->gamepadMoveDown();
+                            break;
+                        case SDLK_LEFT:
+                            m_MenuPanel->gamepadAdjustSlider(-1);
+                            break;
+                        case SDLK_RIGHT:
+                            m_MenuPanel->gamepadAdjustSlider(1);
+                            break;
+                        case SDLK_RETURN:
+                        case SDLK_KP_ENTER:
+                            m_MenuPanel->gamepadSelect();
+                            break;
+                        case SDLK_ESCAPE:
+                        case SDLK_BACKSPACE:
+                            m_MenuPanel->gamepadBack();
+                            break;
+                        default:
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+
             // Ctrl+Alt+Shift+O toggles the Qt overlay menu.
             const bool overlayMenuKey =
                 event.key.keysym.sym == SDLK_o || event.key.keysym.scancode == SDL_SCANCODE_O;
@@ -6368,6 +6484,7 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    m_Preferences->savePlaybackVolume(m_PlaybackVolume.load(std::memory_order_relaxed));
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
 
