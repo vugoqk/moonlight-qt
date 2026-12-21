@@ -354,7 +354,7 @@ Item {
             SdlGamepadKeyNavigation.disable()
 
             // Initialize the session and probe for host/client capabilities
-            if (!session.initialize(window)) {
+            if (!session.initialize(window, !quitAfter)) {
                 sessionFinished(0);
                 sessionReadyForDeletion();
                 return;

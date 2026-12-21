@@ -1681,15 +1681,18 @@ void Session::teardownUsbTunnel()
     refreshRemoteUsbDevices();
 }
 
-bool Session::initialize(QQuickWindow* qtWindow)
+bool Session::initialize(QQuickWindow* qtWindow, bool restoreGuiFocusOnExit)
 {
     m_QtWindow = qtWindow;
 #ifdef Q_OS_WIN32
+    m_RestoreGuiFocusOnExit = restoreGuiFocusOnExit;
     // Capture this on the Qt thread. The launch request is assembled later on
     // a worker thread, where reading QWindow/QScreen state would be unsafe.
     if (m_QtWindow != nullptr && m_QtWindow->screen() != nullptr) {
         m_ClientDisplayName = m_QtWindow->screen()->name();
     }
+#else
+    Q_UNUSED(restoreGuiFocusOnExit);
 #endif
 
     // SDL reads this hint when the video subsystem initializes. Configure it for
@@ -6592,6 +6595,18 @@ DispatchDeferredCleanup:
     WaylandQtSdlBridge::exposeGuiBeforeSdlTeardown(m_QtWindow, m_WaylandStreamWindow,
                                                    keepGuiMinimized);
     WaylandQtSdlBridge::forgetStreamWindow(m_Window);
+#endif
+#ifdef Q_OS_WIN32
+    // Hand off foreground ownership before Windows selects a replacement for
+    // the active stream window. QML reveals the app list after the page changes.
+    if (m_RestoreGuiFocusOnExit && m_QtWindow && !m_ShouldExit && !keepGuiMinimized &&
+        !isDetachedStreamWindow() && isStreamingWindowFocused()) {
+        if (!m_QtWindow->isVisible()) {
+            m_QtWindow->setOpacity(0.0);
+            m_QtWindow->show();
+        }
+        m_QtWindow->requestActivate();
+    }
 #endif
     SDL_DestroyWindow(m_Window);
     m_Window = nullptr;

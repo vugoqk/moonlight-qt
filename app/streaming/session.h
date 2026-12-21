@@ -136,7 +136,7 @@ public:
                      std::optional<bool> launchUseVdd = std::nullopt);
     virtual ~Session();
 
-    Q_INVOKABLE bool initialize(QQuickWindow* qtWindow);
+    Q_INVOKABLE bool initialize(QQuickWindow* qtWindow, bool restoreGuiFocusOnExit = false);
     Q_INVOKABLE void start();
     Q_INVOKABLE void interrupt();
     Q_PROPERTY(QStringList launchWarnings MEMBER m_LaunchWarnings NOTIFY launchWarningsChanged);
@@ -407,6 +407,9 @@ private:
     std::atomic_int m_PlaybackVolume;
     Uint32 m_FullScreenFlag;
     QQuickWindow* m_QtWindow;
+#ifdef Q_OS_WIN32
+    bool m_RestoreGuiFocusOnExit = false;
+#endif
     QWindow* m_WaylandStreamWindow;
     WaylandWindowSnapshot m_WaylandWindowSnapshot;
     bool m_WaylandOverlayShortcutPressed;

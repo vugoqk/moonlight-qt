@@ -125,7 +125,23 @@ CenteredGridView {
         if (physicalDisplayOverride) {
             return
         }
-        var displays = appModel.getDisplayList()
+        appModel.refreshDisplayList()
+    }
+
+    Connections {
+        target: appGrid.appModel
+        function onDisplayListReady(displays) {
+            if (appGrid.activated && !appGrid.physicalDisplayOverride) {
+                appGrid.updateDisplayList(displays)
+            }
+        }
+    }
+
+    function updateDisplayList(displays) {
+        const focusedItem = window.activeFocusItem
+        const restoreDisplayFocus = displayDialog.opened && focusedItem &&
+                focusedItem.parent === displayChips && focusedItem !== hostDefaultChip &&
+                focusedItem !== vddChip
         var selectedDisplayStillAvailable = selectedDisplayId === "" || selectedDisplayId === "vdd"
         displayListModel.clear()
         for (var i = 0; i < displays.length; i++) {
@@ -144,6 +160,9 @@ CenteredGridView {
         if (!selectedDisplayStillAvailable) {
             selectedDisplayId = ""
             selectedDisplayTarget = ""
+        }
+        if (restoreDisplayFocus) {
+            displayDialog.focusInitialItem()
         }
     }
 
@@ -870,10 +889,10 @@ CenteredGridView {
         promptText: qsTr("Select the IP address to connect to this PC:")
 
         onAddressSelected: function(address) {
-            if (address.isAuto) {
-                appModel.resetToAutomaticAddress()
-            } else {
-                appModel.setActiveAddress(address.address, address.port)
+            const changed = address.isAuto ? appModel.resetToAutomaticAddress()
+                                           : appModel.setActiveAddress(address.address, address.port)
+            if (changed) {
+                loadDisplays()
             }
         }
 

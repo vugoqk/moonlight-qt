@@ -3,6 +3,9 @@
 
 #include <QReadLocker>
 #include <QWriteLocker>
+#include <QtConcurrent/QtConcurrentRun>
+
+#include <utility>
 
 namespace {
 QString getAddressType(const NvAddress& address,
@@ -33,6 +36,14 @@ AppModel::AppModel(QObject *parent)
 {
     connect(&m_BoxArtManager, &BoxArtManager::boxArtLoadComplete,
             this, &AppModel::handleBoxArtLoaded);
+    connect(&m_DisplayListWatcher, &QFutureWatcher<QVariantList>::finished, this, [this] {
+        if (m_QueuedDisplayQuery) {
+            m_DisplayListWatcher.setFuture(QtConcurrent::run(std::exchange(m_QueuedDisplayQuery, {})));
+            return;
+        }
+        m_DisplayListRefreshInProgress = false;
+        emit displayListReady(m_DisplayListWatcher.result());
+    });
 }
 
 void AppModel::initialize(ComputerManager* computerManager, int computerIndex, bool showHiddenGames)
@@ -91,22 +102,35 @@ int AppModel::getPhysicalDisplayMode() const
     return static_cast<int>(m_Computer->physicalDisplayMode);
 }
 
-QVariantList AppModel::getDisplayList()
+void AppModel::refreshDisplayList()
 {
-    QVariantList displays;
-
-    if (!m_Computer || m_Computer->activeAddress.isNull()) {
-        return displays;
+    if (!m_Computer) {
+        emit displayListReady({});
+        return;
     }
 
-    try {
-        NvHTTP http(m_Computer);
-        displays = http.getDisplays();
-    } catch (...) {
-        qWarning() << "Failed to get display list";
+    QReadLocker lock(&m_Computer->lock);
+    const auto address = m_Computer->activeAddress;
+    const auto httpsPort = m_Computer->activeHttpsPort;
+    const auto certificate = m_Computer->serverCert;
+    const bool useTrueUid = !m_Computer->isNvidiaServerSoftware;
+    const auto uuid = m_Computer->uuid;
+    lock.unlock();
+    // NvHTTP waits in a local event loop. Keep display discovery off the input thread.
+    auto query = [address, httpsPort, certificate, useTrueUid, uuid] {
+        if (address.isNull()) {
+            return QVariantList {};
+        }
+        NvHTTP http(address, httpsPort, certificate, useTrueUid, nullptr, uuid);
+        return http.getDisplays();
+    };
+    if (m_DisplayListRefreshInProgress) {
+        // Keep the latest connection snapshot if the page requests another refresh.
+        m_QueuedDisplayQuery = std::move(query);
+        return;
     }
-
-    return displays;
+    m_DisplayListRefreshInProgress = true;
+    m_DisplayListWatcher.setFuture(QtConcurrent::run(std::move(query)));
 }
 
 int AppModel::getDirectLaunchAppIndex()

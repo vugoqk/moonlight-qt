@@ -5,6 +5,9 @@
 #include "streaming/session.h"
 
 #include <QAbstractListModel>
+#include <QFutureWatcher>
+
+#include <functional>
 
 class AppModel : public QAbstractListModel
 {
@@ -30,7 +33,7 @@ public:
 
     Q_INVOKABLE Session* createSessionForApp(int appIndex, const QString& displayId = QString());
 
-    Q_INVOKABLE QVariantList getDisplayList();
+    Q_INVOKABLE void refreshDisplayList();
 
     Q_INVOKABLE int getPhysicalDisplayMode() const;
 
@@ -84,6 +87,7 @@ private slots:
 
 signals:
     void computerLost();
+    void displayListReady(const QVariantList& displays);
 
 private:
     void updateAppList(QVector<NvApp> newList);
@@ -98,4 +102,7 @@ private:
     QVector<NvApp> m_VisibleApps, m_AllApps;
     int m_CurrentGameId;
     bool m_ShowHiddenGames;
+    QFutureWatcher<QVariantList> m_DisplayListWatcher;
+    bool m_DisplayListRefreshInProgress = false;
+    std::function<QVariantList()> m_QueuedDisplayQuery;
 };
