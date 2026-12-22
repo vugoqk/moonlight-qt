@@ -17,6 +17,7 @@ Rectangle {
     property point dragPosition
     property bool dragOutside: false
     property bool dragOverWindow: false
+    property bool closing: false
     property DragHandler activeTabDrag: null
     readonly property bool draggingTab: activeTabDrag !== null && activeTabDrag.active
 
@@ -37,13 +38,84 @@ Rectangle {
         additionalDragArea: dragSpacer
     }
 
-    Component.onCompleted: {
-        windowChrome.activate()
-        // The video is a native child window. A tooltip in the Qt Quick scene
-        // sits behind it wherever it extends below the title bar.
-        const tip = ToolTip.toolTip
-        if (tip && tip.popupType !== undefined)
-            tip.popupType = Popup.Window
+    Component.onCompleted: windowChrome.activate()
+
+    function prepareForTeardown() {
+        closing = true
+    }
+
+    function updateCaptionHint(anchorItem, hovered, text) {
+        if (hovered && !closing) {
+            captionHint.delayElapsed = false
+            captionHint.anchorItem = anchorItem
+            captionHint.hintText = text
+            captionHintDelay.restart()
+        } else if (captionHint.anchorItem === anchorItem) {
+            captionHint.anchorItem = null
+        }
+    }
+
+    // The native video child covers Qt Quick items below the caption. Keep
+    // its hover hints above the video in input-transparent tool windows.
+    Window {
+        id: captionHint
+        objectName: "streamCaptionHint"
+
+        property Item anchorItem: null
+        property string hintText: ""
+        readonly property bool available: anchorItem !== null && anchorItem.visible &&
+                streamWindow.visible && streamWindow.active && caption.visible &&
+                !frame.draggingTab && !frame.closing
+        property bool delayElapsed: false
+        property real anchorX: 0
+
+        transientParent: streamWindow
+        flags: Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+        color: "transparent"
+        width: Math.max(1, Math.min(frame.width - 8, Math.ceil(hintLabel.implicitWidth) + 16))
+        height: Math.ceil(hintLabel.implicitHeight) + 10
+        x: streamWindow.x + Math.max(4, Math.min(frame.width - width - 4, anchorX - width / 2))
+        y: streamWindow.y + caption.height
+        visible: available && delayElapsed
+
+        onAvailableChanged: {
+            if (!available) {
+                delayElapsed = false
+                captionHintDelay.stop()
+            }
+        }
+
+        Timer {
+            id: captionHintDelay
+            interval: 650
+            onTriggered: {
+                if (captionHint.available) {
+                    const anchorItem = captionHint.anchorItem
+                    captionHint.anchorX = anchorItem.mapToItem(frame, anchorItem.width / 2, 0).x
+                    captionHint.delayElapsed = true
+                }
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 3
+            color: Theme.surface2
+            border.color: Theme.lineStrong
+
+            Text {
+                id: hintLabel
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                text: captionHint.hintText
+                color: Theme.text
+                font.family: Theme.fontSans
+                font.pointSize: Theme.fontBody
+            }
+        }
     }
 
     Connections {
@@ -70,7 +142,7 @@ Rectangle {
         x: frame.dragPosition.x - 28
         y: frame.dragPosition.y + 10
         opacity: frame.dragOutside ? 0.96 : 0
-        visible: frame.draggingTab && (frame.dragOutside || opacity > 0)
+        visible: !frame.closing && frame.draggingTab && (frame.dragOutside || opacity > 0)
         Behavior on opacity {
             enabled: frame.draggingTab
             NumberAnimation { duration: Theme.durFast; easing.type: Theme.easing }
@@ -167,9 +239,8 @@ Rectangle {
 
                         Accessible.name: text
                         HoverHandler { id: hostHover }
-                        ToolTip.visible: hostHover.hovered && truncated
-                        ToolTip.delay: 650
-                        ToolTip.text: text
+                        readonly property bool wantsCaptionHint: hostHover.hovered && truncated
+                        onWantsCaptionHintChanged: frame.updateCaptionHint(hostText, wantsCaptionHint, text)
                     }
                 }
             }
@@ -327,9 +398,7 @@ Rectangle {
                             height: 25
                             hoverEnabled: true
                             Accessible.name: qsTr("Remove %1").arg(tab.modelData.label)
-                            ToolTip.visible: hovered
-                            ToolTip.delay: 650
-                            ToolTip.text: Accessible.name
+                            onHoveredChanged: frame.updateCaptionHint(removeButton, hovered, removeButton.Accessible.name)
                             onClicked: streamTabs.remove(tab.modelData.id)
 
                             background: Rectangle {
@@ -356,9 +425,7 @@ Rectangle {
                 Layout.preferredHeight: 34
                 hoverEnabled: true
                 Accessible.name: qsTr("Create virtual display")
-                ToolTip.visible: hovered
-                ToolTip.delay: 650
-                ToolTip.text: Accessible.name
+                onHoveredChanged: frame.updateCaptionHint(addButton, hovered, addButton.Accessible.name)
                 onClicked: streamTabs.add()
                 background: Rectangle {
                     color: addButton.hovered || addButton.visualFocus ? Theme.accentSoft : "transparent"
@@ -401,9 +468,7 @@ Rectangle {
                     }
                 }
                 Accessible.name: qsTr("Streaming menu")
-                ToolTip.visible: hovered
-                ToolTip.delay: 650
-                ToolTip.text: Accessible.name
+                onHoveredChanged: frame.updateCaptionHint(streamingMenu, hovered, streamingMenu.Accessible.name)
                 onClicked: {
                     const anchor = mapToGlobal(width / 2, height)
                     streamTabs.openMenu(Math.round(anchor.x), Math.round(anchor.y))
@@ -413,22 +478,31 @@ Rectangle {
             Row {
                 id: windowButtons
                 WindowControlButton {
+                    id: minimizeButton
+                    toolTipEnabled: false
                     controlType: "minimize"
                     accessibleName: qsTranslate("main", "Minimize")
                     highlightColor: Theme.acid
                     onClicked: windowChrome.minimize()
+                    onHoveredChanged: frame.updateCaptionHint(minimizeButton, hovered, minimizeButton.accessibleName)
                 }
                 WindowControlButton {
+                    id: maximizeButton
+                    toolTipEnabled: false
                     controlType: windowChrome.maximized ? "restore" : "maximize"
                     accessibleName: windowChrome.maximized ? qsTranslate("main", "Restore") : qsTranslate("main", "Maximize")
                     highlightColor: Theme.accent
                     onClicked: windowChrome.toggleMaximized()
+                    onHoveredChanged: frame.updateCaptionHint(maximizeButton, hovered, maximizeButton.accessibleName)
                 }
                 WindowControlButton {
+                    id: closeButton
+                    toolTipEnabled: false
                     controlType: "close"
                     accessibleName: qsTranslate("main", "Close")
                     highlightColor: Theme.danger
                     onClicked: windowChrome.close()
+                    onHoveredChanged: frame.updateCaptionHint(closeButton, hovered, closeButton.accessibleName)
                 }
             }
         }

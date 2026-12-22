@@ -335,16 +335,17 @@ void ComputerModel::testConnectionForComputer(int)
     QThreadPool::globalInstance()->start(testConnectionTask);
 }
 
-void ComputerModel::pairComputer(int computerIndex, QString pin)
+QString ComputerModel::pairComputer(int computerIndex, QString pin)
 {
-    Q_ASSERT(computerIndex < m_Computers.count());
-
-    m_ComputerManager->pairHost(m_Computers[computerIndex], pin);
+    if (computerIndex < 0 || computerIndex >= m_Computers.count()) {
+        return {};
+    }
+    return m_ComputerManager->pairHost(m_Computers[computerIndex], pin);
 }
 
-void ComputerModel::handlePairingCompleted(NvComputer*, QString error)
+void ComputerModel::handlePairingCompleted(NvComputer*, QString error, QString attemptId)
 {
-    emit pairingCompleted(error.isEmpty() ? QVariant() : error);
+    emit pairingCompleted(attemptId, error.isEmpty() ? QVariant() : error);
 }
 
 void ComputerModel::handleComputerStateChanged(NvComputer* computer)

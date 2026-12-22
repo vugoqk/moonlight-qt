@@ -89,11 +89,17 @@ CenteredGridView {
 
     StackView.onDeactivating: {
         ComputerManager.computerAddCompleted.disconnect(addComplete)
+        pairDialog.attemptId = ""
+        pairDialog.close()
+        errorDialog.close()
     }
 
-    function pairingComplete(error)
+    function pairingComplete(attemptId, error)
     {
-        // Close the PIN dialog
+        if (stackView.currentItem !== pcGrid || !pairDialog.visible || pairDialog.attemptId !== attemptId) {
+            return
+        }
+        pairDialog.attemptId = ""
         pairDialog.close()
 
         // Display a failed dialog if we got an error
@@ -469,6 +475,9 @@ CenteredGridView {
         }
 
         onClicked: {
+            if (stackView.currentItem !== pcGrid || stackView.busy) {
+                return
+            }
             if (model.online) {
                 if (!model.serverSupported) {
                     errorDialog.text = Brand.text(qsTr("The version of GeForce Experience on %1 is not supported by this build of Moonlight. You must update Moonlight to stream from %1.")).arg(model.name)
@@ -483,9 +492,13 @@ CenteredGridView {
                     var pin = computerModel.generatePinString()
 
                     // Kick off pairing in the background
-                    computerModel.pairComputer(index, pin)
+                    const attemptId = computerModel.pairComputer(index, pin)
+                    if (attemptId === "") {
+                        return
+                    }
 
-                    // Display the pairing dialog
+                    // Display the pairing dialog for this attempt.
+                    pairDialog.attemptId = attemptId
                     pairDialog.pin = pin
                     pairDialog.open()
                 }
@@ -535,12 +548,12 @@ CenteredGridView {
 
         // don't allow edits to the rest of the window while open
         property string pin : "0000"
+        property string attemptId: ""
         text:qsTr("Please enter %1 on your host PC. This dialog will close when pairing is completed.").arg(pin)+"\n\n"+
              qsTr("If your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.")
         standardButtons: DialogButtonBox.Cancel
-        onRejected: {
-            // FIXME: We should interrupt pairing here
-        }
+        onRejected: attemptId = ""
+        onClosed: attemptId = ""
     }
 
     NavigableMessageDialog {

@@ -231,7 +231,7 @@ public:
 
     QString generatePinString();
 
-    void pairHost(NvComputer* computer, QString pin);
+    QString pairHost(NvComputer* computer, QString pin);
 
     void quitRunningApp(NvComputer* computer);
 
@@ -247,7 +247,7 @@ public:
 signals:
     void computerStateChanged(NvComputer* computer);
 
-    void pairingCompleted(NvComputer* computer, QString error);
+    void pairingCompleted(NvComputer* computer, QString error, QString attemptId);
 
     void computerAddCompleted(QVariant success, QVariant detectedPortBlocking);
 

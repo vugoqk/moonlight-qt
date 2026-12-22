@@ -11,6 +11,13 @@ Dialog {
     modal: true
     anchors.centerIn: Overlay.overlay
 
+    Component.onCompleted: {
+        // Keep Windows modal input in the owning application window.
+        if (Qt.platform.os === "windows" && control.popupType !== undefined) {
+            control.popupType = Popup.Item
+        }
+    }
+
     topPadding: Theme.spaceXl
     bottomPadding: Theme.spaceXl
     // 左边多让出粗条的宽度，否则内容会压在粗条上

@@ -34,6 +34,7 @@ void attachStreamWindowTabs(SDL_Window* window, NvComputer* computer, const QStr
                             std::function<void(StreamingPreferences::MouseSelection)> mouseSelectionChanged);
 void updateStreamWindowTabSession(SDL_Window* window, const DisplayTabSession& session, const QSize& streamSize);
 void showStreamWindowFrame(SDL_Window* window);
+void closeStreamWindowTransients(SDL_Window* window);
 bool setStreamWindowFrameFullscreen(SDL_Window* window, bool fullscreen);
 bool streamWindowFrameFullscreen(SDL_Window* window);
 void applyStreamWindowPendingVideoFit(SDL_Window* window);

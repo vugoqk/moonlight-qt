@@ -8,6 +8,7 @@ AbstractButton {
 
     property string controlType
     property string accessibleName
+    property bool toolTipEnabled: true
     property color highlightColor: Theme.accent
 
     width: 44
@@ -20,7 +21,7 @@ AbstractButton {
 
     ToolTip.delay: 700
     ToolTip.timeout: 2500
-    ToolTip.visible: hovered
+    ToolTip.visible: toolTipEnabled && hovered
     ToolTip.text: accessibleName
 
     background: Rectangle {

@@ -39,7 +39,7 @@ public:
 
     Q_INVOKABLE QString generatePinString();
 
-    Q_INVOKABLE void pairComputer(int computerIndex, QString pin);
+    Q_INVOKABLE QString pairComputer(int computerIndex, QString pin);
 
     Q_INVOKABLE void testConnectionForComputer(int computerIndex);
 
@@ -61,13 +61,13 @@ public:
     Q_INVOKABLE bool resetToAutomaticAddressForComputer(int computerIndex);
 
 signals:
-    void pairingCompleted(QVariant error);
+    void pairingCompleted(QString attemptId, QVariant error);
     void connectionTestCompleted(int result, QString blockedPorts);
 
 private slots:
     void handleComputerStateChanged(NvComputer* computer);
 
-    void handlePairingCompleted(NvComputer* computer, QString error);
+    void handlePairingCompleted(NvComputer* computer, QString error, QString attemptId);
 
 private:
     QVector<NvComputer*> m_Computers;

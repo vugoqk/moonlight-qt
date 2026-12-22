@@ -1929,6 +1929,14 @@ void showStreamWindowFrame(SDL_Window* window)
     if (auto* chrome = windowChrome(window)) chrome->showFrame();
 }
 
+void closeStreamWindowTransients(SDL_Window* window)
+{
+    auto* frame = qobject_cast<QQuickView*>(streamWindowFrame(window));
+    if (frame && frame->rootObject()) {
+        QMetaObject::invokeMethod(frame->rootObject(), "prepareForTeardown", Qt::DirectConnection);
+    }
+}
+
 bool setStreamWindowFrameFullscreen(SDL_Window* window, bool fullscreen)
 {
     if (auto* chrome = windowChrome(window)) return chrome->setFullscreen(fullscreen);

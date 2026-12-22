@@ -640,14 +640,14 @@ CenteredGridView {
 
                             width: 62; height: 62
 
+                            objectName: "stopStreamingButton"
+                            Accessible.name: qsTr("Quit Game")
                             icon.source: "qrc:/res/stop_FILL1_wght700_GRAD200_opsz48.svg"
                             icon.width: 34
                             icon.height: 34
                             icon.color: Theme.danger
 
-                            onClicked: {
-                                doQuitGame()
-                            }
+                            onClicked: appTile.doQuitGame()
 
                             ToolTip.text: qsTr("Quit Game")
                             ToolTip.delay: 1000
@@ -797,6 +797,9 @@ CenteredGridView {
         }
 
         function doQuitGame() {
+            if (!appGrid.activated || stackView.currentItem !== appGrid) {
+                return
+            }
             quitAppDialog.appName = appModel.getRunningAppName()
             quitAppDialog.segueToStream = false
             quitAppDialog.open()
@@ -814,7 +817,7 @@ CenteredGridView {
                 }
                 NavigableMenuItem {
                     text: qsTr("Quit Game")
-                    onTriggered: doQuitGame()
+                    onTriggered: appTile.doQuitGame()
                     visible: model.running
                 }
                 NavigableMenuItem {

@@ -6597,6 +6597,7 @@ DispatchDeferredCleanup:
     WaylandQtSdlBridge::forgetStreamWindow(m_Window);
 #endif
 #ifdef Q_OS_WIN32
+    closeStreamWindowTransients(m_Window);
     // Hand off foreground ownership before Windows selects a replacement for
     // the active stream window. QML reveals the app list after the page changes.
     if (m_RestoreGuiFocusOnExit && m_QtWindow && !m_ShouldExit && !keepGuiMinimized &&
