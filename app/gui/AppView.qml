@@ -904,6 +904,12 @@ CenteredGridView {
 
     NavigableMessageDialog {
         id: quitAppDialog
+        objectName: "quitAppConfirmation"
+        parent: Overlay.overlay
+        focus: true
+
+        property bool confirmed: false
+        property bool dismissed: true
         property string appName : ""
         property bool segueToStream : false
         property string nextAppName: ""
@@ -911,8 +917,17 @@ CenteredGridView {
         text:qsTr("Are you sure you want to quit %1? Any unsaved progress will be lost.").arg(appName)
         standardButtons: Dialog.Yes | Dialog.No
 
+        function quitWhenDismissed() {
+            if (confirmed && dismissed) {
+                confirmed = false
+                Qt.callLater(quitApp)
+            }
+        }
+
         function quitApp() {
-            var component = Qt.createComponent("QuitSegue.qml")
+            if (!appGrid.activated || stackView.currentItem !== appGrid) {
+                return
+            }
             var params = {"appName": appName, "quitRunningAppFn": function() { appModel.quitRunningApp() }}
             if (segueToStream) {
                 // Store the session and app name if we're going to stream after
@@ -927,10 +942,21 @@ CenteredGridView {
                 params.nextSession = null
             }
 
-            stackView.push(component.createObject(stackView, params))
+            stackView.push(Qt.resolvedUrl("QuitSegue.qml"), params)
         }
 
-        onAccepted: quitApp()
+        onAboutToShow: {
+            confirmed = false
+            dismissed = false
+        }
+        onAccepted: {
+            confirmed = true
+            quitWhenDismissed()
+        }
+        onClosed: {
+            dismissed = true
+            quitWhenDismissed()
+        }
     }
 
     ScrollBar.vertical: ScrollBar {}

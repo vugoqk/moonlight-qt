@@ -6598,16 +6598,11 @@ DispatchDeferredCleanup:
 #endif
 #ifdef Q_OS_WIN32
     closeStreamWindowTransients(m_Window);
-    // Hand off foreground ownership before Windows selects a replacement for
-    // the active stream window. QML reveals the app list after the page changes.
-    if (m_RestoreGuiFocusOnExit && m_QtWindow && !m_ShouldExit && !keepGuiMinimized &&
-        !isDetachedStreamWindow() && isStreamingWindowFocused()) {
-        if (!m_QtWindow->isVisible()) {
-            m_QtWindow->setOpacity(0.0);
-            m_QtWindow->show();
-        }
-        m_QtWindow->requestActivate();
-    }
+    // Remember whether the stream was foreground before destroying its frame.
+    // QML shows the restored page before requesting activation.
+    m_ActivateGuiOnReturn = m_RestoreGuiFocusOnExit && m_QtWindow && !m_ShouldExit &&
+                             !keepGuiMinimized && !isDetachedStreamWindow() &&
+                             isStreamingWindowFocused();
 #endif
     SDL_DestroyWindow(m_Window);
     m_Window = nullptr;
@@ -6629,6 +6624,19 @@ DispatchDeferredCleanup:
     // When it is complete, it will release our s_ActiveSessionSemaphore
     // reference.
     QThreadPool::globalInstance()->start(new DeferredSessionCleanupTask(this));
+}
+
+void Session::activateGuiAfterStreaming()
+{
+#ifdef Q_OS_WIN32
+    if (m_ActivateGuiOnReturn) {
+        m_ActivateGuiOnReturn = false;
+        if (m_QtWindow && m_QtWindow->isVisible() &&
+            m_QtWindow->visibility() != QWindow::Minimized) {
+            m_QtWindow->requestActivate();
+        }
+    }
+#endif
 }
 
 #ifndef STEAM_LINK

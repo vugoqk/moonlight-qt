@@ -13,6 +13,7 @@ import "Brand.js" as Brand
 Item {
     id: streamSegue
 
+    readonly property bool hideMainToolbar: true
     property Session session
     property string appName
     property Item quitPage: null
@@ -99,6 +100,14 @@ Item {
         console.error(text)
     }
 
+    function showApplicationWindow()
+    {
+        window.showAfterStreaming()
+        if (session) {
+            session.activateGuiAfterStreaming()
+        }
+    }
+
     function quitStarting()
     {
         if (stackView.currentItem !== streamSegue) {
@@ -107,7 +116,7 @@ Item {
 
         quitPage = stackView.replace(streamSegue, Qt.resolvedUrl("QuitSegue.qml"),
                                      {"appName": appName}, StackView.Immediate)
-        window.showAfterStreaming()
+        showApplicationWindow()
     }
 
     function sessionFinished(portTestResult)
@@ -139,7 +148,7 @@ Item {
             Qt.quit()
         }
         else {
-            window.showAfterStreaming()
+            showApplicationWindow()
 
             // Display any launch errors. We do this after
             // the Qt UI is visible again to prevent losing
@@ -161,17 +170,11 @@ Item {
     }
 
     StackView.onDeactivating: {
-        // Show the toolbar again when popped off the stack
-        toolBar.shown = true
-
         // Re-enable GUI gamepad usage now
         SdlGamepadKeyNavigation.enable()
     }
 
     StackView.onActivated: {
-        // Hide the toolbar before we start loading
-        toolBar.shown = false
-
         // Hook up our signals
         session.stageStarting.connect(stageStarting)
         session.stageFailed.connect(stageFailed)

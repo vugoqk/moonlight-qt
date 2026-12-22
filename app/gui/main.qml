@@ -553,13 +553,13 @@ ApplicationWindow {
     ToolBar {
         id: toolBar
 
-        // 各个 segue 页面用 shown 而不是直接写 visible：直接 visible=false 的话
-        // 工具栏会「啪」地消失，而 visible 变假之后就不再渲染，opacity 动画也没机会跑。
-        property bool shown: true
+        // The current page owns toolbar visibility, including after an immediate pop.
+        readonly property bool shown: !stackView.currentItem || stackView.currentItem.hideMainToolbar !== true
         opacity: shown ? 1 : 0
         visible: opacity > 0
 
         Behavior on opacity {
+            enabled: window.visible && window.visibility !== Window.Minimized
             NumberAnimation { duration: 220; easing.type: Easing.InOutQuad }
         }
 

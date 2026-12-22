@@ -1,4 +1,4 @@
-import QtQuick 2.0
+import QtQuick
 import QtQuick.Controls
 
 import ComputerManager 1.0
@@ -7,6 +7,10 @@ import Session 1.0
 import "theme"
 
 Item {
+    id: quitPage
+
+    readonly property bool hideMainToolbar: true
+    property bool quitPending: false
     property string appName
     property var quitRunningAppFn
     property Session nextSession : null
@@ -18,15 +22,20 @@ Item {
 
     function quitAppCompleted(error)
     {
-        // Display a failed dialog if we got an error
+        if (!quitPending || stackView.currentItem !== quitPage) {
+            return
+        }
+        quitPending = false
+
+        // Keep this page alive until its error dialog is dismissed.
         if (error !== undefined) {
             errorDialog.text = error
             errorDialog.open()
             console.error(error)
+            return
         }
 
-        // If we're supposed to launch another game after this, do so now
-        if (error === undefined && nextSession !== null) {
+        if (nextSession !== null) {
             var component = Qt.createComponent("StreamSegue.qml")
             var segue = component.createObject(stackView, {"appName": nextAppName,
                                                                     "boxArtUrl": nextBoxArtUrl,
@@ -34,30 +43,36 @@ Item {
             stackView.replace(segue)
         }
         else {
-            // Exit this view
+            returnToApps()
+        }
+    }
+
+    function returnToApps()
+    {
+        if (stackView.currentItem === quitPage) {
             stackView.pop()
         }
     }
 
+    Connections {
+        target: ComputerManager
+        enabled: quitPage.quitPending
+        function onQuitAppCompleted(error) {
+            quitPage.quitAppCompleted(error)
+        }
+    }
+
     StackView.onActivated: {
-        // Hide the toolbar before we start loading
-        toolBar.shown = false
-
-        // Connect the quit completion signal
-        ComputerManager.quitAppCompleted.connect(quitAppCompleted)
-
-        // Start the quit operation if requested
+        // The legacy stream-exit page is completed by its owning Session.
         if (quitRunningAppFn) {
+            quitPending = true
             quitRunningAppFn()
         }
     }
 
     StackView.onDeactivating: {
-        // Show the toolbar again
-        toolBar.shown = true
-
-        // Disconnect the signal
-        ComputerManager.quitAppCompleted.disconnect(quitAppCompleted)
+        quitPending = false
+        errorDialog.close()
     }
 
     // 和加载页同一套：Manrope 800 大字阶段文字 + 一条来回扫的酸性绿实心条，不用转圈
@@ -90,5 +105,9 @@ Item {
 
     ErrorMessageDialog {
         id: errorDialog
+        objectName: "quitAppError"
+        parent: Overlay.overlay
+        focus: true
+        onClosed: Qt.callLater(quitPage.returnToApps)
     }
 }

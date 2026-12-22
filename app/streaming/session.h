@@ -139,6 +139,7 @@ public:
     Q_INVOKABLE bool initialize(QQuickWindow* qtWindow, bool restoreGuiFocusOnExit = false);
     Q_INVOKABLE void start();
     Q_INVOKABLE void interrupt();
+    Q_INVOKABLE void activateGuiAfterStreaming();
     Q_PROPERTY(QStringList launchWarnings MEMBER m_LaunchWarnings NOTIFY launchWarningsChanged);
 
     static
@@ -409,6 +410,7 @@ private:
     QQuickWindow* m_QtWindow;
 #ifdef Q_OS_WIN32
     bool m_RestoreGuiFocusOnExit = false;
+    bool m_ActivateGuiOnReturn = false;
 #endif
     QWindow* m_WaylandStreamWindow;
     WaylandWindowSnapshot m_WaylandWindowSnapshot;

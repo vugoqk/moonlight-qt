@@ -6,6 +6,8 @@ import ComputerManager 1.0
 import "theme"
 
 Item {
+    readonly property bool hideMainToolbar: true
+
     function onSearchingComputer() {
         stageLabel.text = qsTr("Establishing connection to PC...")
     }
@@ -38,7 +40,6 @@ Item {
 
     StackView.onActivated: {
         if (!launcher.isExecuted()) {
-            toolBar.shown = false
 
             launcher.searchingComputer.connect(onSearchingComputer)
             launcher.pairing.connect(onPairing)
