@@ -30,6 +30,7 @@ CenteredGridView {
     property bool activated
     property bool showHiddenGames
     property bool showGames
+    property string stopRequestId: ""
 
     id: appGrid
     focus: true
@@ -402,6 +403,8 @@ CenteredGridView {
     StackView.onDeactivating: {
         appModel.computerLost.disconnect(computerLost)
         activated = false
+        quitAppDialog.close()
+        stopErrorDialog.close()
     }
 
     function createModel()
@@ -641,6 +644,7 @@ CenteredGridView {
                             width: 62; height: 62
 
                             objectName: "stopStreamingButton"
+                            enabled: appGrid.stopRequestId === ""
                             Accessible.name: qsTr("Quit Game")
                             icon.source: "qrc:/res/stop_FILL1_wght700_GRAD200_opsz48.svg"
                             icon.width: 34
@@ -717,6 +721,9 @@ CenteredGridView {
 
         function launchOrResumeSelectedApp(quitExistingApp)
         {
+            if (appGrid.stopRequestId !== "") {
+                return
+            }
             var runningId = appModel.getRunningAppId()
             if (runningId !== 0 && runningId !== model.appid) {
                 if (quitExistingApp) {
@@ -797,7 +804,7 @@ CenteredGridView {
         }
 
         function doQuitGame() {
-            if (!appGrid.activated || stackView.currentItem !== appGrid) {
+            if (!appGrid.activated || stackView.currentItem !== appGrid || appGrid.stopRequestId !== "") {
                 return
             }
             quitAppDialog.appName = appModel.getRunningAppName()
@@ -928,21 +935,20 @@ CenteredGridView {
             if (!appGrid.activated || stackView.currentItem !== appGrid) {
                 return
             }
-            var params = {"appName": appName, "quitRunningAppFn": function() { appModel.quitRunningApp() }}
-            if (segueToStream) {
-                // Store the session and app name if we're going to stream after
-                // successfully quitting the old app.
-                params.nextAppName = nextAppName
-                params.nextBoxArtUrl = appModel.data(appModel.index(nextAppIndex, 0), boxArtRole)
-                params.nextSession = appModel.createSessionForApp(nextAppIndex, selectedDisplayTarget)
-            }
-            else {
-                params.nextAppName = null
-                params.nextBoxArtUrl = ""
-                params.nextSession = null
+            if (!segueToStream) {
+                if (appGrid.stopRequestId === "") {
+                    appGrid.stopRequestId = appModel.quitRunningApp()
+                }
+                return
             }
 
-            stackView.push(Qt.resolvedUrl("QuitSegue.qml"), params)
+            stackView.push(Qt.resolvedUrl("QuitSegue.qml"), {
+                "appName": appName,
+                "quitRunningAppFn": function() { return appModel.quitRunningApp() },
+                "nextAppName": nextAppName,
+                "nextBoxArtUrl": appModel.data(appModel.index(nextAppIndex, 0), boxArtRole),
+                "nextSession": appModel.createSessionForApp(nextAppIndex, selectedDisplayTarget)
+            })
         }
 
         onAboutToShow: {
@@ -957,6 +963,28 @@ CenteredGridView {
             dismissed = true
             quitWhenDismissed()
         }
+    }
+
+    Connections {
+        target: ComputerManager
+        enabled: appGrid.stopRequestId !== ""
+        function onQuitAppCompleted(requestId, error) {
+            if (appGrid.stopRequestId !== requestId) {
+                return
+            }
+            appGrid.stopRequestId = ""
+            if (error !== undefined && appGrid.activated && stackView.currentItem === appGrid) {
+                stopErrorDialog.text = error
+                stopErrorDialog.open()
+            }
+        }
+    }
+
+    ErrorMessageDialog {
+        id: stopErrorDialog
+        objectName: "stopStreamingError"
+        parent: Overlay.overlay
+        focus: true
     }
 
     ScrollBar.vertical: ScrollBar {}

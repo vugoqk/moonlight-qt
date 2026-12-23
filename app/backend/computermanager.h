@@ -214,6 +214,7 @@ class ComputerManager : public QObject
     friend class DeferredHostDeletionTask;
     friend class PendingAddTask;
     friend class PendingPairingTask;
+    friend class PendingQuitTask;
     friend class DelayedFlushThread;
 
 public:
@@ -233,7 +234,7 @@ public:
 
     QString pairHost(NvComputer* computer, QString pin);
 
-    void quitRunningApp(NvComputer* computer);
+    QString quitRunningApp(NvComputer* computer);
 
     QVector<NvComputer*> getComputers();
 
@@ -251,12 +252,13 @@ signals:
 
     void computerAddCompleted(QVariant success, QVariant detectedPortBlocking);
 
-    void quitAppCompleted(QVariant error);
+    void quitAppCompleted(QString requestId, QVariant error);
 
 private slots:
     void handleAboutToQuit();
 
     void handleComputerStateChanged(NvComputer* computer);
+    void handleQuitAppResult(QString requestId, QString computerUuid, int appId, QVariant error);
 
     void handleMdnsServiceResolved(MdnsPendingComputer* computer, QVector<QHostAddress>& addresses);
 

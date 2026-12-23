@@ -481,11 +481,6 @@ void ComputerManager::handleComputerStateChanged(NvComputer* computer)
 {
     emit computerStateChanged(computer);
 
-    if (computer->pendingQuit && computer->currentGameId == 0) {
-        computer->pendingQuit = false;
-        emit quitAppCompleted(QVariant());
-    }
-
     // Save updates to this host
     saveHost(computer);
 }
@@ -663,57 +658,75 @@ class PendingQuitTask : public QObject, public QRunnable
     Q_OBJECT
 
 public:
-    PendingQuitTask(ComputerManager* computerManager, NvComputer* computer)
-        : m_Computer(computer)
+    PendingQuitTask(ComputerManager* computerManager, const NvComputer& computer, const QString& requestId)
+        : m_Computer(computer), m_RequestId(requestId)
     {
-        connect(this, &PendingQuitTask::quitAppFailed,
-                computerManager, &ComputerManager::quitAppCompleted);
+        connect(this, &PendingQuitTask::finished,
+                computerManager, &ComputerManager::handleQuitAppResult, Qt::QueuedConnection);
     }
 
 signals:
-    void quitAppFailed(QString error);
+    void finished(QString requestId, QString computerUuid, int appId, QVariant error);
 
 private:
-    void run()
+    void run() override
     {
-        NvHTTP http(m_Computer);
-
+        QVariant error;
         try {
-            if (m_Computer->currentGameId != 0) {
+            if (m_Computer.currentGameId != 0) {
+                NvHTTP http(&m_Computer);
+                // quitApp() verifies the application state after the cancel response.
                 http.quitApp();
             }
         } catch (const GfeHttpResponseException& e) {
-            {
-                QWriteLocker lock(&m_Computer->lock);
-                m_Computer->pendingQuit = false;
-            }
             if (e.getStatusCode() == 599) {
-                // 599 is a special code we make a custom message for
-                emit quitAppFailed(tr("The running game wasn't started by this PC. "
-                                      "You must quit the game on the host PC manually or use the device that originally started the game."));
+                error = tr("The running game wasn't started by this PC. "
+                           "You must quit the game on the host PC manually or use the device that originally started the game.");
             }
             else {
-                emit quitAppFailed(e.toQString());
+                error = e.toQString();
             }
         } catch (const QtNetworkReplyException& e) {
-            {
-                QWriteLocker lock(&m_Computer->lock);
-                m_Computer->pendingQuit = false;
+            error = e.toQString();
+        }
+
+        emit finished(m_RequestId, m_Computer.uuid, m_Computer.currentGameId, error);
+    }
+
+    NvComputer m_Computer;
+    const QString m_RequestId;
+};
+
+QString ComputerManager::quitRunningApp(NvComputer* computer)
+{
+    const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QReadLocker lock(&computer->lock);
+    auto* quit = new PendingQuitTask(this, *computer, requestId);
+    QThreadPool::globalInstance()->start(quit);
+    return requestId;
+}
+
+void ComputerManager::handleQuitAppResult(QString requestId, QString computerUuid, int appId, QVariant error)
+{
+    NvComputer* updatedComputer = nullptr;
+    // Polling can be suspended while Moonlight is in the background or using the CLI.
+    // Apply the verified stop to the matching app without overwriting a different app.
+    if (!error.isValid() && appId != 0) {
+        QReadLocker lock(&m_Lock);
+        NvComputer* computer = m_KnownHosts.value(computerUuid);
+        if (computer != nullptr) {
+            QWriteLocker computerLock(&computer->lock);
+            if (computer->currentGameId == appId) {
+                computer->currentGameId = 0;
+                updatedComputer = computer;
             }
-            emit quitAppFailed(e.toQString());
         }
     }
 
-    NvComputer* m_Computer;
-};
-
-void ComputerManager::quitRunningApp(NvComputer* computer)
-{
-    QWriteLocker lock(&computer->lock);
-    computer->pendingQuit = true;
-
-    PendingQuitTask* quit = new PendingQuitTask(this, computer);
-    QThreadPool::globalInstance()->start(quit);
+    if (updatedComputer != nullptr) {
+        emit computerStateChanged(updatedComputer);
+    }
+    emit quitAppCompleted(requestId, error);
 }
 
 void ComputerManager::stopPollingAsync()

@@ -10,7 +10,7 @@ Item {
     id: quitPage
 
     readonly property bool hideMainToolbar: true
-    property bool quitPending: false
+    property string quitRequestId: ""
     property string appName
     property var quitRunningAppFn
     property Session nextSession : null
@@ -20,12 +20,12 @@ Item {
 
     property string stageText : qsTr("Quitting %1...").arg(appName)
 
-    function quitAppCompleted(error)
+    function quitAppCompleted(requestId, error)
     {
-        if (!quitPending || stackView.currentItem !== quitPage) {
+        if (quitRequestId !== requestId || stackView.currentItem !== quitPage) {
             return
         }
-        quitPending = false
+        quitRequestId = ""
 
         // Keep this page alive until its error dialog is dismissed.
         if (error !== undefined) {
@@ -56,22 +56,21 @@ Item {
 
     Connections {
         target: ComputerManager
-        enabled: quitPage.quitPending
-        function onQuitAppCompleted(error) {
-            quitPage.quitAppCompleted(error)
+        enabled: quitPage.quitRequestId !== ""
+        function onQuitAppCompleted(requestId, error) {
+            quitPage.quitAppCompleted(requestId, error)
         }
     }
 
     StackView.onActivated: {
         // The legacy stream-exit page is completed by its owning Session.
         if (quitRunningAppFn) {
-            quitPending = true
-            quitRunningAppFn()
+            quitRequestId = quitRunningAppFn()
         }
     }
 
     StackView.onDeactivating: {
-        quitPending = false
+        quitRequestId = ""
         errorDialog.close()
     }
 

@@ -118,7 +118,7 @@ public:
         // confirmation dialog
         case Event::AppQuitRequested:
             if (m_State == StateSeekApp) {
-                m_ComputerManager->quitRunningApp(m_Computer);
+                m_QuitRequestId = m_ComputerManager->quitRunningApp(m_Computer);
             }
             break;
         // Occurs when the previous app quit has been completed, handles quitting errors if any
@@ -182,6 +182,7 @@ public:
     ComputerSeeker *m_ComputerSeeker;
     NvComputer *m_Computer;
     State m_State;
+    QString m_QuitRequestId;
     QTimer *m_TimeoutTimer;
 };
 
@@ -252,11 +253,12 @@ void Launcher::executeDetached(ComputerManager* manager, const QString& hostUuid
     execute(manager);
 }
 
-void Launcher::quitRunningApp()
+QString Launcher::quitRunningApp()
 {
     Q_D(Launcher);
     Event event(Event::AppQuitRequested);
     d->handleEvent(event);
+    return d->m_QuitRequestId;
 }
 
 bool Launcher::isExecuted() const
@@ -288,9 +290,13 @@ void Launcher::onTimeout()
     d->handleEvent(event);
 }
 
-void Launcher::onQuitAppCompleted(QVariant error)
+void Launcher::onQuitAppCompleted(QString requestId, QVariant error)
 {
     Q_D(Launcher);
+    if (d->m_QuitRequestId != requestId) {
+        return;
+    }
+    d->m_QuitRequestId.clear();
     Event event(Event::AppQuitCompleted);
     event.errorMessage = error.toString();
     d->handleEvent(event);

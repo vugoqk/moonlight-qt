@@ -26,7 +26,7 @@ public:
     ~Launcher();
     Q_INVOKABLE void execute(ComputerManager *manager);
     void executeDetached(ComputerManager* manager, const QString& hostUuid, quint16 httpsPort);
-    Q_INVOKABLE void quitRunningApp();
+    Q_INVOKABLE QString quitRunningApp();
     Q_INVOKABLE bool isExecuted() const;
 
 signals:
@@ -40,7 +40,7 @@ private slots:
     void onComputerFound(NvComputer *computer);
     void onComputerUpdated(NvComputer *computer);
     void onTimeout();
-    void onQuitAppCompleted(QVariant error);
+    void onQuitAppCompleted(QString requestId, QVariant error);
 
 private:
     QScopedPointer<LauncherPrivate> m_DPtr;
