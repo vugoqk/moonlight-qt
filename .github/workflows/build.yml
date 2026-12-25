@@ -158,6 +158,8 @@ jobs:
         "$RUNNER_TEMP/pyrowave-prefix/bin/pyrowave-device-validation" --roundtrip --timeout 120
 
   cpp-format:
+    # Source preview releases publish the tagged Git source.
+    if: ${{ (github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'multi-display-source-')) }}
     # C++ 格式门禁:用 git clang-format 只检查相对目标分支**改动过的行**,
     # 不做全量重排 —— 全量重排会让每次 merge 上游都变成格式冲突灾难。
     # 与 qml-lint 同理收权到只读,防止 PR 作者借脚本提权。
@@ -382,7 +384,7 @@ jobs:
 
   build-windows:
     needs: [version-tests, build-windows-arch, windows-tests]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'multi-display-source-')) }}
     runs-on: windows-2022
     env:
       CI_VERSION: ${{ needs.version-tests.outputs.artifact-version }}
@@ -973,7 +975,7 @@ jobs:
         path: build/installer-release/Moonlight-VPlus-SteamLink-*.zip
 
   release:
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref_type == 'tag')
+    if: (github.event_name == 'release' && !startsWith(github.event.release.tag_name, 'multi-display-source-')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref_type == 'tag')
     needs: [qml-lint, version-tests, pyrowave-tests, cpp-format, build-windows, build-macos, build-linux, build-steamlink]
     runs-on: ubuntu-latest
 
