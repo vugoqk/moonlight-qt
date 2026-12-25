@@ -4,9 +4,9 @@
 
 This fork of Moonlight V+ integrates monitor tabs into the normal Windows streaming window. Select an active monitor, drag out a tab to stream it in a separate window, and drag it back to merge. With the matching driver, the title bar can create and remove individual virtual displays. The client restores monitor controls after reconnecting and returns to the main window when a stream ends.
 
-The first preview targets Windows x64 with an installer and a portable package. Release notes list the compatible host and driver builds. Update checks use this fork's Releases. For an in-place upgrade, select the existing installation directory. The installer keeps its pairing settings.
+The first release provides source code for the Windows x64 multi-display preview and pins the compatible host and driver. The public installer and portable package require distribution and installation checks. Update checks use this fork's Releases. Select the original installation directory to keep pairing settings when upgrading a Multi-Display development installation.
 
-[Multi-Display releases](https://github.com/vugoqk/moonlight-qt/releases) · [Issues](https://github.com/vugoqk/moonlight-qt/issues) · [Host](https://github.com/vugoqk/foundation-sunshine) · [Driver](https://github.com/vugoqk/zako-vdd)
+[Multi-Display releases](https://github.com/vugoqk/moonlight-qt/releases) · [Issues](https://github.com/vugoqk/moonlight-qt/issues) · [Host](https://github.com/vugoqk/foundation-sunshine/releases/tag/multi-display-source-preview-1) · [Driver](https://github.com/vugoqk/zako-vdd/releases/tag/multi-display-source-preview-1)
 
 Based on [Moonlight V+ for PC](https://github.com/qiin2333/moonlight-qt) under the [GNU GPL v3](LICENSE).
 
@@ -19,9 +19,9 @@ Moonlight V+ for PC is an enhanced desktop client based on [moonlight-stream/moo
 
 It remains compatible with upstream Moonlight and standard Sunshine hosts, while improving the Foundation Sunshine desktop experience with clearer capability negotiation, finer quality/performance controls, and more efficient in-stream actions.
 
-## Downloads
+## Upstream downloads
 
-Download Windows, macOS, Linux AppImage, and Steam Link builds from [GitHub Releases](https://github.com/qiin2333/moonlight-qt/releases).
+For the upstream Moonlight V+ for PC, download Windows, macOS, Linux AppImage, and Steam Link builds from [GitHub Releases](https://github.com/qiin2333/moonlight-qt/releases).
 
 For Windows portable upgrades, extract into a new folder and copy the old `Moonlight Game Streaming Project` settings folder. If you overwrite an older installation, remove the old `tls/qopensslbackend.dll`: it can be incompatible with the newer Qt runtime and cause a startup crash.
 
@@ -66,7 +66,7 @@ You can use it like a regular Moonlight client, or pair it with a Foundation Sun
 
 ### Automation And Releases
 
-- **Fork-specific update checks** using GitHub Releases from `qiin2333/moonlight-qt`.
+- **Fork-specific update checks** using `qiin2333/moonlight-qt` for upstream builds and `vugoqk/moonlight-qt` for Multi-Display builds.
 - **Git tag based versioning** through `scripts/derive-version.py`, keeping CI and local artifact names consistent.
 - **Automated translation build** via `.github/workflows/build-translate.yml` for `.ts` / `.qm` resources.
 - **CI build matrix** for Windows, macOS, Linux AppImage, and Steam Link artifacts.

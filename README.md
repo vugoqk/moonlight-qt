@@ -8,9 +8,9 @@
 - 使用配套驱动时，通过 `+` 新建虚拟屏。支持移除的虚拟屏带有 `×`。
 - 自动重连会刷新显示器会话。串流结束后会恢复主窗口的电脑或应用列表。
 
-首轮预览提供 Windows x64 安装版和便携版。版本说明会列出兼容的主机和驱动。应用内检查更新使用本 fork 的 Releases。覆盖升级时选择原安装目录，安装器会保留配对设置。
+首轮发布提供 Windows x64 多屏功能的源码，并列出兼容的主机和驱动版本。公开安装版和便携版将在运行库分发和安装验证完成后提供。检查更新指向本 fork 的 Releases。覆盖升级多屏开发版时，选择原安装目录可保留配对设置。
 
-[多屏版 Releases](https://github.com/vugoqk/moonlight-qt/releases) · [多屏版 Issues](https://github.com/vugoqk/moonlight-qt/issues) · [配套主机](https://github.com/vugoqk/foundation-sunshine) · [配套驱动](https://github.com/vugoqk/zako-vdd)
+[多屏版 Releases](https://github.com/vugoqk/moonlight-qt/releases) · [多屏版 Issues](https://github.com/vugoqk/moonlight-qt/issues) · [配套主机](https://github.com/vugoqk/foundation-sunshine/releases/tag/multi-display-source-preview-1) · [配套驱动](https://github.com/vugoqk/zako-vdd/releases/tag/multi-display-source-preview-1)
 
 本分支继承 [Moonlight V+ for PC](https://github.com/qiin2333/moonlight-qt) 的开发工作，采用 [GPL-3.0 许可证](LICENSE)。
 
@@ -23,9 +23,9 @@ Moonlight V+ for PC 是基于 [moonlight-stream/moonlight-qt](https://github.com
 
 它继续兼容上游 Moonlight / 标准 Sunshine，同时进一步完善 Foundation Sunshine 的客户端体验：能力协商更明确，画质与性能控制更细，串流中的常用操作效率更高。
 
-## 下载
+## 上游版本下载
 
-推荐从 [GitHub Releases](https://github.com/qiin2333/moonlight-qt/releases) 下载 Windows、macOS、Linux AppImage 和 Steam Link 构建产物。
+上游 Moonlight V+ for PC 的构建见 [GitHub Releases](https://github.com/qiin2333/moonlight-qt/releases)，覆盖 Windows、macOS、Linux AppImage 和 Steam Link。
 
 Windows 便携版升级时，建议解压到新文件夹，再复制旧目录中的 `Moonlight Game Streaming Project` 设置文件夹。若覆盖旧目录，旧版 `tls/qopensslbackend.dll` 可能与新版 Qt 不兼容并导致启动崩溃，应移除该旧文件。
 
@@ -70,7 +70,7 @@ Foundation Sunshine 是 Moonlight V+ for PC 的主要服务端配套项目。客
 
 ### 自动化与发布
 
-- **Moonlight V+ 更新检查**：客户端更新检查指向 `qiin2333/moonlight-qt` 的 GitHub Releases。
+- **Moonlight V+ 更新检查**：上游发行版的更新源是 `qiin2333/moonlight-qt`。多屏版使用 `vugoqk/moonlight-qt`。
 - **基于 Git tag 的版本号**：`scripts/derive-version.py` 支持 CI 与本地构建产物使用一致的版本命名。
 - **自动翻译构建**：`.github/workflows/build-translate.yml` 用于周期性更新 `.ts` / `.qm` 翻译资源。
 - **CI 构建矩阵**：Windows、macOS、Linux AppImage 和 Steam Link 均有独立工作流维护。
